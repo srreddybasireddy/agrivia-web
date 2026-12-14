@@ -1979,7 +1979,7 @@ input[type="range"] {
 
 .footer-grid {
     display: grid;
-    grid-template-columns: 1.4fr 1fr 1fr 1fr;
+    grid-template-columns: 1.5fr 1fr 1fr;
     gap: 2rem;
     margin-bottom: 2rem;
 }

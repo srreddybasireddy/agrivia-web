@@ -32,6 +32,7 @@
             "Fish & Shrimp",
         ],
         deviceUuidStorageKey: "agrivia_web_device_uuid",
+        deviceTokenStorageKey: "agrivia_web_device_token",
         chatTimeoutMs: 60000,
         welcomeTimeoutMs: 15000,
         rateTimeoutMs: 15000,
