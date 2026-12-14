@@ -8,6 +8,8 @@
     const FARM_UUID_KEY = "agrivia_web_farm_uuid";
     const EMAIL_KEY = "agrivia_web_email";
     const NAME_KEY = "agrivia_web_name";
+    const DEVICE_UUID_KEY = (config && config.deviceUuidStorageKey) || "agrivia_web_device_uuid";
+    const DEVICE_TOKEN_KEY = (config && config.deviceTokenStorageKey) || "agrivia_web_device_token";
 
     function apiUrl(path) {
         return `${config.apiBasePath}${path}`;
@@ -88,14 +90,62 @@
         }
     }
 
+    function guestDeviceUuid() {
+        const existing = read(DEVICE_UUID_KEY);
+        if (existing) {
+            return existing;
+        }
+        const created = (global.crypto && global.crypto.randomUUID)
+            ? global.crypto.randomUUID()
+            : null;
+        if (created) {
+            write(DEVICE_UUID_KEY, created);
+        }
+        return created;
+    }
+
+    async function ensureGuestProof() {
+        const deviceUuid = guestDeviceUuid();
+        let deviceToken = read(DEVICE_TOKEN_KEY);
+        if (deviceUuid && deviceToken) {
+            return { deviceUuid: deviceUuid, deviceToken: deviceToken };
+        }
+        if (!deviceUuid) {
+            return { deviceUuid: "", deviceToken: "" };
+        }
+        try {
+            const response = await fetch(apiUrl("/register"), {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    Accept: "application/json",
+                },
+                body: JSON.stringify({ deviceUuid: deviceUuid }),
+            });
+            const data = await response.json().catch(() => ({}));
+            if (data.deviceToken) {
+                write(DEVICE_TOKEN_KEY, data.deviceToken);
+                deviceToken = data.deviceToken;
+            }
+        } catch (err) {
+            // Sign-in still works; backend will return linked:false, reason:no_proof.
+        }
+        return { deviceUuid: deviceUuid, deviceToken: deviceToken || "" };
+    }
+
     async function signInWithGoogleToken(idToken) {
+        const proof = await ensureGuestProof();
         const response = await fetch(apiUrl("/auth/google"), {
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
                 Accept: "application/json",
             },
-            body: JSON.stringify({ idToken: idToken }),
+            body: JSON.stringify({
+                idToken: idToken,
+                deviceUuid: proof.deviceUuid || "",
+                deviceToken: proof.deviceToken || "",
+            }),
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) {
@@ -103,6 +153,9 @@
         }
         write(SESSION_KEY, data.sessionToken);
         write(FARM_UUID_KEY, data.deviceUuid);
+        if (data.deviceUuid) {
+            write(DEVICE_UUID_KEY, data.deviceUuid);
+        }
         write(EMAIL_KEY, data.email || "");
         write(NAME_KEY, data.userName || "");
         notify();
@@ -147,6 +200,7 @@
         if (!container || !clientId) {
             return;
         }
+        ensureGuestProof().catch(() => ({}));
         loadGis(() => {
             if (!global.google || !global.google.accounts || !global.google.accounts.id) {
                 return;
@@ -184,6 +238,7 @@
         getName: getName,
         fetchAuthConfig: fetchAuthConfig,
         signInWithGoogleToken: signInWithGoogleToken,
+        ensureGuestProof: ensureGuestProof,
         signOut: signOut,
         renderGoogleButton: renderGoogleButton,
         clearSession: clearSession,

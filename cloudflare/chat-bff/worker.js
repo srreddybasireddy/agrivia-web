@@ -540,8 +540,8 @@ function guidePage(guide) {
         url,
         author: guide.source === "user"
             ? { "@type": "Person", name: guide.author_name || "Reader" }
-            : { "@type": "Organization", name: "Agrivia", url: "https://agrivia.ai/" },
-        publisher: { "@type": "Organization", name: "Agrivia", url: "https://agrivia.ai/" },
+            : { "@type": "Organization", name: "Agrivia", legalName: "Agrivia Technologies LLC", url: "https://agrivia.ai/" },
+        publisher: { "@type": "Organization", name: "Agrivia", legalName: "Agrivia Technologies LLC", url: "https://agrivia.ai/" },
         mainEntityOfPage: url,
     };
     return `<!DOCTYPE html>
@@ -633,7 +633,7 @@ function guidePage(guide) {
     </main>
     <footer class="site-footer">
         <div class="container footer-bottom">
-            <p>&copy; 2026 Agrivia. <a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a> · <a href="/affiliate-disclosure.html">Disclosure</a> · <a href="/about.html">About</a> · <a href="/contact.html">Contact</a></p>
+            <p>&copy; 2026 Agrivia Technologies LLC · Arizona. <a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a> · <a href="/affiliate-disclosure.html">Disclosure</a> · <a href="/about.html">About</a> · <a href="/contact.html">Contact</a></p>
         </div>
     </footer>
     <script src="/js/config.js?v=${ASSET_VER}"></script>

@@ -314,6 +314,11 @@ async function makeRoomForMedia(kv, r2, neededBytes) {
     return nextIds;
 }
 
+function usableDisplayName(name) {
+    const cleaned = String(name || "").trim();
+    return cleaned && !/^grower$/i.test(cleaned) ? cleaned : "";
+}
+
 function likeUserId(row) {
     if (typeof row === "string") {
         return row;
@@ -328,8 +333,7 @@ function likeDisplayName(row) {
     if (!row || typeof row === "string") {
         return "";
     }
-    const name = typeof row.name === "string" ? row.name.trim() : "";
-    return name && !/^grower$/i.test(name) ? name : "";
+    return usableDisplayName(row.name);
 }
 
 function findLikeIndex(likes, userId) {
@@ -337,6 +341,107 @@ function findLikeIndex(likes, userId) {
         return -1;
     }
     return likes.findIndex((row) => likeUserId(row) === userId);
+}
+
+function profileKey(userId) {
+    return `community:profile:${userId}`;
+}
+
+async function writeProfile(kv, user) {
+    if (!kv || !user || !user.id) {
+        return;
+    }
+    const name = usableDisplayName(user.name);
+    if (!name) {
+        return;
+    }
+    await kv.put(profileKey(user.id), JSON.stringify({
+        name: name,
+        updatedAt: new Date().toISOString(),
+    }));
+}
+
+async function readProfileName(kv, userId) {
+    if (!kv || !userId) {
+        return "";
+    }
+    const raw = await kv.get(profileKey(userId));
+    if (!raw) {
+        return "";
+    }
+    try {
+        const data = JSON.parse(raw);
+        return usableDisplayName(data && data.name);
+    } catch (err) {
+        return "";
+    }
+}
+
+function collectKnownNames(posts) {
+    const map = new Map();
+    for (const post of posts) {
+        if (!post) {
+            continue;
+        }
+        const authorName = usableDisplayName(post.authorName);
+        if (post.authorId && authorName) {
+            map.set(post.authorId, authorName);
+        }
+        for (const comment of post.comments || []) {
+            const commentName = usableDisplayName(comment && comment.authorName);
+            if (comment && comment.authorId && commentName) {
+                map.set(comment.authorId, commentName);
+            }
+        }
+        for (const like of post.likes || []) {
+            const id = likeUserId(like);
+            const name = likeDisplayName(like);
+            if (id && name) {
+                map.set(id, name);
+            }
+        }
+    }
+    return map;
+}
+
+async function resolvePostLikes(kv, post, knownNames) {
+    const likes = Array.isArray(post.likes) ? post.likes : [];
+    if (!likes.length) {
+        return false;
+    }
+    let changed = false;
+    const next = [];
+    for (const row of likes) {
+        const id = likeUserId(row);
+        if (!id) {
+            continue;
+        }
+        let name = likeDisplayName(row);
+        if (!name) {
+            name = usableDisplayName(knownNames.get(id));
+        }
+        if (!name && id === post.authorId) {
+            name = usableDisplayName(post.authorName);
+        }
+        if (!name) {
+            name = await readProfileName(kv, id);
+        }
+        if (name) {
+            knownNames.set(id, name);
+            if (typeof row !== "object" || row.name !== name || row.id !== id) {
+                changed = true;
+            }
+            next.push({ id: id, name: name });
+        } else if (typeof row === "string") {
+            next.push(row);
+        } else {
+            next.push(row);
+        }
+    }
+    if (changed) {
+        post.likes = next;
+    }
+    return changed;
 }
 
 function publicLikedBy(likes) {
@@ -529,6 +634,9 @@ export async function handleCommunity(request, env, fetchOrigin) {
 
     if (path === "/community/feed" && request.method === "GET") {
         const viewer = await currentUser(request, env, fetchOrigin);
+        if (viewer) {
+            await writeProfile(kv, viewer);
+        }
         const rank = url.searchParams.get("rank") || "near";
         const viewerPoint = parsePoint(url);
         const ids = await readIndex(kv);
@@ -570,6 +678,12 @@ export async function handleCommunity(request, env, fetchOrigin) {
             }
             loaded.push(post);
         }
+        const knownNames = collectKnownNames(loaded);
+        for (const post of loaded) {
+            if (await resolvePostLikes(kv, post, knownNames)) {
+                await writePost(kv, post);
+            }
+        }
         let locationNeeded = false;
         let ordered = loaded.slice();
         if (rank === "top") {
@@ -590,7 +704,14 @@ export async function handleCommunity(request, env, fetchOrigin) {
                     if (b.miles === null) {
                         return -1;
                     }
-                    return a.miles - b.miles;
+                    // Treat sub-mile gaps as equal so nearby posts still
+                    // surface newest first instead of an older pin winning
+                    // by a few feet.
+                    const milesDelta = a.miles - b.miles;
+                    if (Math.abs(milesDelta) > 0.05) {
+                        return milesDelta;
+                    }
+                    return Date.parse(b.post.createdAt) - Date.parse(a.post.createdAt);
                 })
                 .map((row) => row.post);
         } else {
@@ -683,6 +804,7 @@ export async function handleCommunity(request, env, fetchOrigin) {
                 post.lat = null;
                 post.lng = null;
             }
+            await writeProfile(kv, viewer);
             await writePost(kv, post);
             ids.unshift(id);
             await writeIndex(kv, ids);
@@ -709,6 +831,7 @@ export async function handleCommunity(request, env, fetchOrigin) {
             post.lat = null;
             post.lng = null;
         }
+        await writeProfile(kv, viewer);
         await writePost(kv, post);
         const ids = await readIndex(kv);
         ids.unshift(id);
@@ -753,21 +876,23 @@ export async function handleCommunity(request, env, fetchOrigin) {
                 likes.splice(already, 1);
             }
         } else if (already === -1) {
-            likes.push({ id: viewer.id, name: viewer.name || "" });
+            likes.push({ id: viewer.id, name: usableDisplayName(viewer.name) });
         } else {
             const row = likes[already];
-            if (typeof row === "string") {
-                likes[already] = { id: viewer.id, name: viewer.name || "" };
-            } else if (viewer.name && row.name !== viewer.name) {
-                likes[already] = { id: viewer.id, name: viewer.name };
+            const name = usableDisplayName(viewer.name);
+            if (typeof row === "string" || !row.name || (name && row.name !== name)) {
+                likes[already] = { id: viewer.id, name: name };
             }
         }
         post.likes = likes;
+        await writeProfile(kv, viewer);
+        const knownNames = collectKnownNames([post]);
+        await resolvePostLikes(kv, post, knownNames);
         await writePost(kv, post);
         return json(200, {
-            liked: findLikeIndex(likes, viewer.id) !== -1,
-            likeCount: likes.length,
-            likedBy: publicLikedBy(likes),
+            liked: findLikeIndex(post.likes, viewer.id) !== -1,
+            likeCount: (post.likes || []).length,
+            likedBy: publicLikedBy(post.likes || []),
         });
     }
 
@@ -796,6 +921,7 @@ export async function handleCommunity(request, env, fetchOrigin) {
         };
         post.comments = Array.isArray(post.comments) ? post.comments : [];
         post.comments.push(comment);
+        await writeProfile(kv, viewer);
         await writePost(kv, post);
         return json(201, { comment: { id: comment.id, authorName: comment.authorName, body: comment.body, createdAt: comment.createdAt } });
     }
