@@ -1,6 +1,7 @@
 /**
- * Write-a-guide page. Saves through AgriviaGuidesApi. The body box is plain text;
- * the API wraps paragraphs. Advisor HTML is converted before it is shown.
+ * Write-a-guide page. Saves through AgriviaGuidesApi.
+ * Document body accepts Markdown (**bold**, ## headings, lists, ![alt](https://…)).
+ * We convert to HTML before save so the article page renders formatting.
  */
 (function (global) {
     const COPY = {
@@ -87,13 +88,22 @@
         status.classList.toggle("is-error", Boolean(isError));
     }
 
+    function formatBodyForSave(raw) {
+        const format = global.AgriviaGuidesFormat;
+        if (format && format.markdownToSafeHtml) {
+            return format.markdownToSafeHtml(raw);
+        }
+        return String(raw || "").trim();
+    }
+
     function writePayload(status) {
         const format = formatValue();
         const isVideo = format === "video";
+        const rawBody = isVideo ? fieldValue("guideWriteNotes") : fieldValue("guideWriteBody");
         return {
             title: fieldValue("guideWriteTitle"),
             summary: fieldValue("guideWriteSummary"),
-            bodyHtml: isVideo ? fieldValue("guideWriteNotes") : fieldValue("guideWriteBody"),
+            bodyHtml: formatBodyForSave(rawBody),
             primaryTab: fieldValue("guideWriteTab") || "growing",
             videoUrl: isVideo ? fieldValue("guideWriteVideoUrl") : "",
             videoTitle: isVideo ? fieldValue("guideWriteVideoTitle") : "",
@@ -142,7 +152,14 @@
             return;
         }
         const format = guide.format === "video" ? "video" : "document";
-        const plain = htmlToPlain(guide.body_html || guide.bodyHtml || "");
+        const stored = guide.body_html || guide.bodyHtml || "";
+        const unwrap = global.AgriviaGuidesFormat && global.AgriviaGuidesFormat.unwrapStoredBody
+            ? global.AgriviaGuidesFormat.unwrapStoredBody(stored)
+            : stored;
+        const plain = global.AgriviaGuidesFormat && global.AgriviaGuidesFormat.looksLikeMarkdown
+            && global.AgriviaGuidesFormat.looksLikeMarkdown(unwrap)
+            ? unwrap
+            : htmlToPlain(stored);
         const media = Array.isArray(guide.media) ? guide.media : [];
         const video = media.find((item) => item && item.kind === "video" && item.url) || media[0] || {};
         setField("guideWriteSlug", guide.slug);
@@ -215,6 +232,14 @@
                 badge.textContent = statusLabel(guide.status);
                 item.appendChild(open);
                 item.appendChild(badge);
+                const edit = document.createElement("button");
+                edit.type = "button";
+                edit.className = "guide-mine-edit";
+                edit.textContent = "Edit";
+                edit.addEventListener("click", () => {
+                    openMineGuide(guide.slug);
+                });
+                item.appendChild(edit);
                 if (guide.status === "published") {
                     const view = document.createElement("a");
                     view.href = `/guides/${guide.slug}`;
@@ -258,6 +283,7 @@
 
     function bindWrite() {
         const params = new URLSearchParams(window.location.search);
+        const editSlug = (params.get("edit") || params.get("slug") || "").trim().toLowerCase();
         if (!fieldValue("guideWriteTopic")) {
             setField("guideWriteTopic", params.get("q") || "");
         }
@@ -285,8 +311,16 @@
                     auth.renderGoogleButton(mount, cfg.clientId);
                 }
             });
-            document.addEventListener("agrivia-auth-changed", paintWriteAuth);
+            document.addEventListener("agrivia-auth-changed", () => {
+                paintWriteAuth();
+                if (editSlug && global.AgriviaAuth && global.AgriviaAuth.isSignedIn()) {
+                    openMineGuide(editSlug);
+                }
+            });
             paintWriteAuth();
+            if (editSlug && global.AgriviaAuth && global.AgriviaAuth.isSignedIn()) {
+                openMineGuide(editSlug);
+            }
         }
         const form = el("guideWriteForm");
         if (!form) {

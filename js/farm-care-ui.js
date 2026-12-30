@@ -10,6 +10,7 @@
     let scheduleTries = 0;
     let openAssetId = "";
     let carePanelOpen = false;
+    const TASK_PREVIEW_COUNT = 2;
 
     function el(id) {
         return document.getElementById(id);
@@ -74,14 +75,99 @@
     async function refreshUnread() {
         if (!signedIn() || !api() || !api().getToday) {
             setUnread(0);
+            paintHomeGuest();
             return;
         }
         try {
             const data = await api().getToday();
             setUnread(dueTasksFrom(data).length);
+            paintHomeToday(taskRows(data));
         } catch (err) {
             setUnread(unread);
+            paintHomeError(err);
         }
+    }
+
+    function setHomeCard(badgeCount, linkText) {
+        const badge = el("homeFarmBadge");
+        const link = el("homeFarmLink");
+        const note = el("homeFarmNote");
+        if (badge) {
+            badge.textContent = badgeCount ? `${badgeCount} due` : "";
+            badge.hidden = !badgeCount;
+        }
+        if (link) {
+            link.textContent = linkText;
+        }
+        if (note) {
+            note.hidden = true;
+        }
+    }
+
+    function paintHomeMessage(message) {
+        const body = el("homeFarmBody");
+        if (!body) {
+            return;
+        }
+        const copy = document.createElement("p");
+        copy.textContent = message;
+        body.replaceChildren(copy);
+        delete body.dataset.signature;
+    }
+
+    function paintHomeGuest() {
+        setHomeCard(0, "See how Farm works →");
+        paintHomeMessage("Sign in to keep your beds and animals in one place, with care reminders for each.");
+    }
+
+    function paintHomeError(err) {
+        const body = el("homeFarmBody");
+        // Keep the last good list if a background refresh fails.
+        if (!body || body.querySelector(".farm-today-list")) {
+            return;
+        }
+        setHomeCard(0, "Open your farm →");
+        paintHomeMessage((err && err.message) || "Care tasks could not be loaded.");
+    }
+
+    function paintHomeToday(tasks) {
+        const body = el("homeFarmBody");
+        if (!body || body.querySelector('[data-busy="1"]:not(.is-done)')) {
+            return;
+        }
+        const split = care.splitCareTasks(tasks);
+        const dueNow = split.dueNow || [];
+        const comingUp = split.comingUp || [];
+        const actionable = dueNow.length > 0;
+        const shown = (actionable ? dueNow : comingUp).slice(0, TASK_PREVIEW_COUNT);
+        const total = dueNow.length + comingUp.length;
+        if (!shown.length) {
+            setHomeCard(0, "Open your farm →");
+            paintHomeMessage("No care tasks right now. Add a bed or an animal to get reminders.");
+            return;
+        }
+        // The list refreshes every minute; leave it alone when nothing changed.
+        const signature = JSON.stringify([total, shown.map((task) => {
+            const asset = assetFor(task);
+            return [reminderIdsOf(task), care.careTaskMeta(task), assetNameFor(task), asset ? asset.imageUrl : ""];
+        })]);
+        if (body.dataset.signature === signature && !body.querySelector(".is-done")) {
+            return;
+        }
+        setHomeCard(dueNow.length, total > shown.length ? `See all ${total} →` : "Open your farm →");
+        const list = document.createElement("ul");
+        list.className = "farm-today-list";
+        shown.forEach((task) => {
+            list.appendChild(todayRow(task, actionable, { compact: true, note: el("homeFarmNote") }));
+        });
+        body.replaceChildren(list);
+        if (!actionable) {
+            const heading = document.createElement("p");
+            heading.className = "farm-care-group";
+            heading.textContent = "Coming up";
+            body.prepend(heading);
+        }
+        body.dataset.signature = signature;
     }
 
     function startPoll() {
@@ -91,6 +177,7 @@
         }
         if (!signedIn()) {
             closeNotify();
+            paintHomeGuest();
             return;
         }
         refreshUnread();
@@ -121,19 +208,23 @@
         return Promise.all(ids.map((id) => api().snoozeReminder(id, preset)));
     }
 
+    function assetFor(task) {
+        const assetId = text(task.asset_id || task.assetId);
+        if (!assetId) {
+            return null;
+        }
+        const farmUi = global.AgriviaFarmUi;
+        const snapshot = farmUi && farmUi.getSnapshot ? farmUi.getSnapshot() : null;
+        const assets = (snapshot && snapshot.assets) || [];
+        return assets.find((item) => String(item.id) === assetId) || null;
+    }
+
     function assetNameFor(task) {
         const fromTask = text(task.asset_name || task.assetName || task.asset_title);
         if (fromTask) {
             return fromTask;
         }
-        const assetId = text(task.asset_id || task.assetId);
-        if (!assetId) {
-            return "";
-        }
-        const farmUi = global.AgriviaFarmUi;
-        const snapshot = farmUi && farmUi.getSnapshot ? farmUi.getSnapshot() : null;
-        const assets = (snapshot && snapshot.assets) || [];
-        const found = assets.find((item) => String(item.id) === assetId);
+        const found = assetFor(task);
         return found ? text(found.title) : "";
     }
 
@@ -170,21 +261,6 @@
         });
     }
 
-    function careSummaryLine(dueNow, comingUp) {
-        const dueCount = dueNow.length;
-        const soonCount = comingUp.length;
-        if (dueCount && soonCount) {
-            return `${dueCount} due on your farm · ${soonCount} coming up`;
-        }
-        if (dueCount) {
-            return dueCount === 1 ? "1 reminder due on your farm" : `${dueCount} reminders due on your farm`;
-        }
-        if (soonCount) {
-            return soonCount === 1 ? "1 upcoming farm reminder" : `${soonCount} upcoming farm reminders`;
-        }
-        return "No farm reminders right now";
-    }
-
     function paintToday(body, tasks) {
         clear(body);
         const split = care.splitCareTasks ? care.splitCareTasks(tasks) : { dueNow: tasks, comingUp: [] };
@@ -201,46 +277,46 @@
         card.className = "farm-today paper-card" + (carePanelOpen ? " is-open" : "");
         card.setAttribute("aria-labelledby", "farmTodayHeading");
 
-        const toggle = document.createElement("button");
-        toggle.type = "button";
-        toggle.className = "farm-care-toggle";
-        toggle.setAttribute("aria-expanded", carePanelOpen ? "true" : "false");
-        toggle.setAttribute("aria-controls", "farmCarePanel");
+        const total = dueNow.length + comingUp.length;
+        const shownDue = carePanelOpen ? dueNow : dueNow.slice(0, TASK_PREVIEW_COUNT);
+        const shownSoon = carePanelOpen
+            ? comingUp
+            : (dueNow.length ? [] : comingUp.slice(0, TASK_PREVIEW_COUNT));
 
-        const titleWrap = document.createElement("span");
-        titleWrap.className = "farm-care-toggle-copy";
-        const heading = document.createElement("strong");
+        const head = document.createElement("div");
+        head.className = "farm-today-head";
+        const heading = document.createElement("h2");
         heading.id = "farmTodayHeading";
-        heading.textContent = "Farm care";
-        const summary = document.createElement("span");
-        summary.className = "farm-today-hint";
-        summary.textContent = careSummaryLine(dueNow, comingUp);
+        heading.textContent = "To do today";
+        head.appendChild(heading);
         if (dueNow.length) {
-            summary.classList.add("has-due");
+            const badge = document.createElement("span");
+            badge.className = "farm-due-badge";
+            badge.textContent = `${dueNow.length} due`;
+            head.appendChild(badge);
         }
-        titleWrap.appendChild(heading);
-        titleWrap.appendChild(summary);
-
-        const chevron = document.createElement("span");
-        chevron.className = "farm-care-chevron";
-        chevron.setAttribute("aria-hidden", "true");
-        chevron.textContent = carePanelOpen ? "Hide" : "Show";
-
-        toggle.appendChild(titleWrap);
-        toggle.appendChild(chevron);
-        toggle.addEventListener("click", () => {
-            carePanelOpen = !carePanelOpen;
-            const body = el("farmTodayBody");
-            if (body) {
-                paintToday(body, dueNow.concat(comingUp));
-            }
-        });
-        card.appendChild(toggle);
+        if (carePanelOpen || total > shownDue.length + shownSoon.length) {
+            const toggle = button(carePanelOpen ? "Show less" : `See all ${total}`, "farm-care-link farm-today-toggle");
+            toggle.setAttribute("aria-expanded", carePanelOpen ? "true" : "false");
+            toggle.setAttribute("aria-controls", "farmCarePanel");
+            toggle.addEventListener("click", () => {
+                carePanelOpen = !carePanelOpen;
+                const body = el("farmTodayBody");
+                if (body) {
+                    paintToday(body, dueNow.concat(comingUp));
+                    const next = body.querySelector(".farm-today-toggle");
+                    if (next) {
+                        next.focus();
+                    }
+                }
+            });
+            head.appendChild(toggle);
+        }
+        card.appendChild(head);
 
         const panel = document.createElement("div");
         panel.id = "farmCarePanel";
         panel.className = "farm-care-panel";
-        panel.hidden = !carePanelOpen;
 
         if (!dueNow.length && !comingUp.length) {
             const empty = document.createElement("p");
@@ -265,27 +341,23 @@
         const scroller = document.createElement("div");
         scroller.className = "farm-care-scroll";
 
-        if (dueNow.length) {
-            const dueHeading = document.createElement("h3");
-            dueHeading.className = "farm-care-group";
-            dueHeading.textContent = "Due now";
-            scroller.appendChild(dueHeading);
+        if (shownDue.length) {
             const dueList = document.createElement("ul");
             dueList.className = "farm-today-list";
-            dueNow.forEach((task) => {
+            shownDue.forEach((task) => {
                 dueList.appendChild(todayRow(task, true));
             });
             scroller.appendChild(dueList);
         }
 
-        if (comingUp.length) {
+        if (shownSoon.length) {
             const soonHeading = document.createElement("h3");
             soonHeading.className = "farm-care-group";
             soonHeading.textContent = "Coming up";
             scroller.appendChild(soonHeading);
             const soonList = document.createElement("ul");
             soonList.className = "farm-today-list farm-coming-list";
-            comingUp.forEach((task) => {
+            shownSoon.forEach((task) => {
                 soonList.appendChild(todayRow(task, false));
             });
             scroller.appendChild(soonList);
@@ -296,20 +368,45 @@
         return card;
     }
 
-    function todayRow(task, actionable) {
+    function taskArt(task) {
+        const mark = document.createElement("span");
+        mark.className = "farm-today-art";
+        mark.setAttribute("aria-hidden", "true");
+        const asset = assetFor(task);
+        const source = asset ? (care.photoFor ? care.photoFor(asset) : care.illustrationFor(asset)) : "";
+        if (source) {
+            const art = document.createElement("img");
+            art.src = source;
+            art.alt = "";
+            art.addEventListener("error", () => art.remove());
+            mark.appendChild(art);
+        }
+        return mark;
+    }
+
+    function todayRow(task, actionable, options) {
+        const settings = options || {};
         const row = document.createElement("li");
         row.className = care.isOverdue(task) ? "is-overdue" : "";
+        row.appendChild(taskArt(task));
         const copy = document.createElement("div");
         copy.className = "farm-today-copy";
         const title = document.createElement("span");
         title.className = "farm-today-task";
-        title.textContent = care.careTaskTitle
-            ? care.careTaskTitle(task, assetNameFor(task))
-            : text(task.label || task.title) || "Care task";
+        title.textContent = text(task.label || task.title)
+            || (care.taskLabel ? care.taskLabel(task.task_type || task.taskType || task.type) : "")
+            || "Care task";
         const meta = document.createElement("span");
         meta.className = "farm-today-meta";
         meta.textContent = care.careTaskMeta ? care.careTaskMeta(task) : "";
         copy.appendChild(title);
+        const assetName = assetNameFor(task);
+        if (assetName) {
+            const chip = document.createElement("span");
+            chip.className = "farm-today-asset";
+            chip.textContent = assetName;
+            copy.appendChild(chip);
+        }
         if (meta.textContent) {
             copy.appendChild(meta);
         }
@@ -317,64 +414,60 @@
             row.appendChild(copy);
             return row;
         }
-        const check = document.createElement("input");
-        check.type = "checkbox";
-        check.setAttribute("aria-label", `Done: ${title.textContent}`);
         const actions = document.createElement("div");
         actions.className = "farm-today-actions";
-        const done = button("Done", "farm-care-link");
-        const snooze = button("Snooze", "farm-care-link");
+        const done = button("Done", "farm-task-done");
+        done.setAttribute("aria-label", `Done: ${title.textContent}`);
+        const later = settings.compact ? null : button("Later", "farm-care-link");
+        const controls = { done: done, later: later, note: settings.note };
         const reminderIds = reminderIdsOf(task);
-        const complete = () => {
+        done.addEventListener("click", () => {
             if (!reminderIds.length || row.dataset.busy === "1") {
                 return;
             }
-            check.checked = true;
             done.textContent = "Saving…";
-            runTodayAction(row, () => completeReminders(reminderIds), { check: check, done: done, snooze: snooze });
-        };
-        check.addEventListener("change", () => {
-            if (check.checked) {
-                complete();
-            }
-        });
-        done.addEventListener("click", complete);
-        snooze.addEventListener("click", () => {
-            if (!reminderIds.length || row.dataset.busy === "1") {
-                return;
-            }
-            snooze.textContent = "Saving…";
-            runTodayAction(row, () => snoozeReminders(reminderIds, "1h"), { check: check, done: done, snooze: snooze });
+            runTodayAction(row, () => completeReminders(reminderIds), controls, "Marked done");
         });
         actions.appendChild(done);
-        actions.appendChild(snooze);
-        row.appendChild(check);
+        if (later) {
+            later.title = "Remind me again in 1 hour";
+            later.setAttribute("aria-label", `Later, remind me in 1 hour: ${title.textContent}`);
+            later.addEventListener("click", () => {
+                if (!reminderIds.length || row.dataset.busy === "1") {
+                    return;
+                }
+                later.textContent = "Saving…";
+                runTodayAction(row, () => snoozeReminders(reminderIds, "1h"), controls, "Moved 1 hour later");
+            });
+            actions.appendChild(later);
+        }
         row.appendChild(copy);
         row.appendChild(actions);
         return row;
     }
 
-    async function runTodayAction(row, action, controls) {
+    async function runTodayAction(row, action, controls, savedText) {
         if (row.dataset.busy === "1") {
             return;
         }
         row.dataset.busy = "1";
-        const nodes = [controls && controls.check, controls && controls.done, controls && controls.snooze].filter(Boolean);
+        const nodes = [controls.done, controls.later].filter(Boolean);
+        const resetLabels = () => {
+            controls.done.textContent = "Done";
+            if (controls.later) {
+                controls.later.textContent = "Later";
+            }
+        };
         nodes.forEach((node) => {
             node.disabled = true;
         });
         try {
             await action();
             row.classList.add("is-done");
-            if (controls && controls.done) {
-                controls.done.textContent = "Done";
-            }
-            if (controls && controls.meta) {
-                controls.meta.textContent = "Marked done";
-            }
+            resetLabels();
             const meta = row.querySelector(".farm-today-meta");
             if (meta) {
-                meta.textContent = "Marked done";
+                meta.textContent = savedText;
             }
             global.setTimeout(() => {
                 renderToday();
@@ -385,16 +478,8 @@
             nodes.forEach((node) => {
                 node.disabled = false;
             });
-            if (controls && controls.check) {
-                controls.check.checked = false;
-            }
-            if (controls && controls.done) {
-                controls.done.textContent = "Done";
-            }
-            if (controls && controls.snooze) {
-                controls.snooze.textContent = "Snooze";
-            }
-            const note = el("farmLoadStatus");
+            resetLabels();
+            const note = controls.note || el("farmLoadStatus");
             if (note) {
                 note.hidden = false;
                 note.textContent = err.message || "Could not update that task.";
@@ -402,102 +487,109 @@
         }
     }
 
-    function cardFacts(asset) {
-        const model = care.normalizeAsset(asset);
-        const list = document.createElement("dl");
-        list.className = "farm-facts";
-        care.factRows(model, "card").forEach((row) => {
-            const item = document.createElement("div");
-            const term = document.createElement("dt");
-            term.textContent = row.label;
-            const value = document.createElement("dd");
-            if (row.kind === "add") {
-                const add = button(row.value, "farm-fact-add");
-                add.setAttribute("aria-label", `${row.value.replace(/^\+\s*/, "")} for ${model.name}`);
-                add.addEventListener("click", (event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
+    function stageBar(row) {
+        const bar = document.createElement("span");
+        bar.className = "farm-stage-mini";
+        bar.setAttribute("aria-hidden", "true");
+        for (let index = 0; index < row.total; index += 1) {
+            const segment = document.createElement("span");
+            if (index <= row.index) {
+                segment.className = "is-on";
+            }
+            bar.appendChild(segment);
+        }
+        return bar;
+    }
+
+    /** One next step per card: a missing date first, then the next task, then a missing count. */
+    function cardNextStep(asset, model, rows) {
+        const cta = rows.find((row) => row.kind === "cta");
+        if (cta) {
+            return { action: cta.value, run: () => openAnchor(asset) };
+        }
+        const next = rows.find((row) => row.label === "Next");
+        if (next) {
+            return { value: next.value, moreCount: next.moreCount || 0 };
+        }
+        const add = rows.find((row) => row.kind === "add");
+        if (add) {
+            return {
+                action: add.value.replace(/^\+\s*/, ""),
+                run: () => {
                     if (global.AgriviaFarmUi && global.AgriviaFarmUi.editAsset) {
                         global.AgriviaFarmUi.editAsset(asset, true);
                     }
-                });
-                value.appendChild(add);
-            } else if (row.kind === "cta") {
-                const cta = button(row.value, "farm-fact-add");
-                cta.setAttribute("aria-label", `${row.value} for ${model.name}`);
-                cta.addEventListener("click", (event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    openAnchor(asset);
-                });
-                value.appendChild(cta);
-            } else if (row.kind === "hint") {
-                value.className = "farm-fact-hint";
-                value.textContent = row.value;
-            } else if (row.kind === "heat") {
-                value.className = "farm-fact-heat";
-                value.textContent = row.value;
-            } else if (row.kind === "next") {
-                value.textContent = row.value;
-                if (row.moreCount > 0) {
-                    value.appendChild(document.createTextNode(" · "));
-                    const more = button(`+${row.moreCount} more`, "farm-care-link");
-                    more.setAttribute("aria-label", `${row.moreCount} more care tasks for ${model.name}`);
-                    more.addEventListener("click", (event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        showAsset(asset.id);
-                    });
-                    value.appendChild(more);
-                }
-            } else if (row.kind === "reminders") {
-                value.appendChild(document.createTextNode(row.value));
-                if (row.action) {
-                    const turn = button(row.action, "farm-care-link");
-                    turn.setAttribute("aria-label", `${row.action} reminders for ${model.name}`);
-                    turn.addEventListener("click", (event) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        showAsset(asset.id);
-                    });
-                    value.appendChild(document.createTextNode(" · "));
-                    value.appendChild(turn);
-                }
-            } else if (row.kind === "stage" && row.total > 1) {
-                value.textContent = row.value;
-                const bar = document.createElement("span");
-                bar.className = "farm-stage-mini";
-                bar.setAttribute("aria-hidden", "true");
-                for (let index = 0; index < row.total; index += 1) {
-                    const segment = document.createElement("span");
-                    if (index <= row.index) {
-                        segment.className = "is-on";
-                    }
-                    bar.appendChild(segment);
-                }
-                value.appendChild(bar);
+                },
+            };
+        }
+        const reminders = rows.find((row) => row.kind === "reminders" && row.action);
+        return reminders ? { action: "Turn on reminders", run: () => showAsset(asset.id) } : null;
+    }
+
+    function cardCare(asset) {
+        const model = care.normalizeAsset(asset);
+        const rows = care.factRows(model, "card");
+        const wrap = document.createElement("div");
+        wrap.className = "farm-card-care";
+
+        const stage = rows.find((row) => row.label === "Stage");
+        const herd = rows.find((row) => row.label === "Herd");
+        const count = rows.find((row) => row.kind === "value" && row.label === model.countLabel);
+        const acres = rows.find((row) => row.label === "Acres" && row.kind === "value");
+        const facts = [
+            acres ? `${acres.value} ac` : "",
+            herd ? herd.value : (count ? `${count.label}: ${count.value}` : ""),
+            stage ? stage.value : "",
+        ].filter(Boolean);
+        if (facts.length) {
+            wrap.appendChild(line(facts.join(" · "), "farm-card-stage"));
+        }
+        if (stage && stage.kind === "stage" && stage.total > 1) {
+            wrap.appendChild(stageBar(stage));
+        }
+        const heat = rows.find((row) => row.kind === "heat");
+        if (heat) {
+            wrap.appendChild(line(heat.value, "farm-card-heat"));
+        }
+
+        const step = cardNextStep(asset, model, rows);
+        if (step) {
+            const box = document.createElement("div");
+            box.className = "farm-card-next";
+            const label = document.createElement("span");
+            label.className = "farm-card-next-label";
+            label.textContent = "Next";
+            box.appendChild(label);
+            if (step.action) {
+                const act = button(step.action, "farm-fact-add");
+                act.setAttribute("aria-label", `${step.action} for ${model.name}`);
+                act.addEventListener("click", step.run);
+                box.appendChild(act);
             } else {
-                value.textContent = row.value;
+                const value = document.createElement("span");
+                value.textContent = step.moreCount ? `${step.value} · +${step.moreCount} more` : step.value;
+                box.appendChild(value);
             }
-            item.appendChild(term);
-            item.appendChild(value);
-            list.appendChild(item);
-        });
-        return list;
+            wrap.appendChild(box);
+        }
+        return wrap;
     }
 
     function appendCardCare(copy, asset) {
-        copy.appendChild(cardFacts(asset));
+        copy.appendChild(cardCare(asset));
+    }
+
+    function carePlanLink(asset, shownName) {
         const open = document.createElement("a");
-        open.className = "farm-care-link farm-care-plan-link";
+        open.className = "btn btn-outline btn-sm farm-care-plan-link";
         open.href = `#${assetHash(asset.id)}`;
-        open.textContent = "Care plan →";
+        open.textContent = "Care plan";
+        open.setAttribute("aria-label", `Care plan for ${shownName}`);
         open.addEventListener("click", (event) => {
             event.preventDefault();
-            event.stopPropagation();
             showAsset(asset.id);
         });
-        copy.appendChild(open);
+        return open;
     }
 
     function refreshCardFacts(asset) {
@@ -505,12 +597,10 @@
             return;
         }
         const escaped = global.CSS && CSS.escape ? CSS.escape(asset.id) : String(asset.id).replace(/"/g, "");
-        const card = document.querySelector(`[data-asset-id="${escaped}"]`);
-        const facts = card && card.querySelector(".farm-facts");
-        if (!facts) {
-            return;
+        const current = document.querySelector(`.farm-asset-card[data-asset-id="${escaped}"] .farm-card-care`);
+        if (current) {
+            current.replaceWith(cardCare(asset));
         }
-        facts.replaceWith(cardFacts(asset));
     }
 
     function line(value, className) {
@@ -673,6 +763,14 @@
         const model = care.normalizeAsset(asset, plan);
         const hero = document.createElement("header");
         hero.className = "farm-detail-hero paper-card";
+        const imageUrl = care.photoFor ? care.photoFor(asset) : care.illustrationFor(asset);
+        if (imageUrl) {
+            const art = document.createElement("img");
+            art.className = "farm-detail-art";
+            art.src = imageUrl;
+            art.alt = "";
+            hero.appendChild(art);
+        }
         const copy = document.createElement("div");
         copy.className = "farm-detail-copy";
         const chips = document.createElement("div");
@@ -715,7 +813,7 @@
         }
         copy.appendChild(sub);
         const facts = document.createElement("dl");
-        facts.className = "farm-keyfacts";
+        facts.className = "farm-keyfacts farm-fact-tiles";
         care.factRows(model, "detail").forEach((row) => {
             if (row.kind === "hint" || row.kind === "reminders") {
                 return;
@@ -750,17 +848,12 @@
             copy.appendChild(line("Low confidence estimate", "farm-care-status"));
         }
         if (!model.livestockCard && model.schedule && model.schedule.notes) {
-            copy.appendChild(line(model.schedule.notes, "farm-care-status"));
+            copy.appendChild(line(model.schedule.notes, "farm-climate-banner"));
         }
+        const ask = button(`Ask about ${model.name}`, "btn btn-primary btn-pill farm-detail-ask");
+        ask.addEventListener("click", () => openAdvisorFor(model));
         hero.appendChild(copy);
-        const imageUrl = care.illustrationFor(asset);
-        if (imageUrl) {
-            const art = document.createElement("img");
-            art.className = "farm-detail-art";
-            art.src = imageUrl;
-            art.alt = "";
-            hero.appendChild(art);
-        }
+        hero.appendChild(ask);
         body.appendChild(hero);
 
         const grid = document.createElement("div");
@@ -771,13 +864,18 @@
         } else if (model.stage && model.stage.stages && model.stage.stages.length) {
             main.appendChild(stageSection(model));
         }
+        if (!model.livestockCard && model.guidance.length) {
+            main.appendChild(guidanceSection(model));
+        }
+        const side = document.createElement("div");
+        side.className = "farm-detail-side";
         if (!model.livestockCard && model.anchor.date && model.milestones.length) {
-            main.appendChild(milestoneSection(model));
+            side.appendChild(milestoneSection(model));
         } else if (!model.livestockCard && !model.anchor.date) {
             const empty = document.createElement("section");
             empty.className = "paper-card farm-section";
             const heading = document.createElement("h3");
-            heading.textContent = "Estimated milestones";
+            heading.textContent = "Coming up";
             empty.appendChild(heading);
             const note = document.createElement("p");
             note.textContent = model.kind === "Cattle"
@@ -789,14 +887,13 @@
             cta.setAttribute("aria-label", `${ctaLabel} for ${model.name}`);
             cta.addEventListener("click", () => openAnchor(asset));
             empty.appendChild(cta);
-            main.appendChild(empty);
+            side.appendChild(empty);
         }
-        if (!model.livestockCard && model.guidance.length) {
-            main.appendChild(guidanceSection(model));
-        }
-        const side = document.createElement("div");
         side.appendChild(reminderEditor(asset, model));
-        side.appendChild(askCard(model));
+        const disclaimer = document.createElement("p");
+        disclaimer.className = "farm-care-status";
+        disclaimer.textContent = model.disclaimer || "Guidance only — estimated ranges, not guarantees.";
+        side.appendChild(disclaimer);
         grid.appendChild(main);
         grid.appendChild(side);
         body.appendChild(grid);
@@ -856,7 +953,7 @@
         const section = document.createElement("section");
         section.className = "paper-card farm-section";
         const heading = document.createElement("h3");
-        heading.textContent = model.kind === "Cattle" ? "Stage" : "Growth stage";
+        heading.textContent = "Where it is now";
         section.appendChild(heading);
         const track = document.createElement("div");
         track.className = "farm-stage-track";
@@ -886,7 +983,7 @@
         const section = document.createElement("section");
         section.className = "paper-card farm-section";
         const heading = document.createElement("h3");
-        heading.textContent = "Estimated milestones";
+        heading.textContent = "Coming up";
         section.appendChild(heading);
         const note = document.createElement("p");
         note.className = "farm-care-status";
@@ -912,20 +1009,26 @@
         const section = document.createElement("section");
         section.className = "paper-card farm-section";
         const heading = document.createElement("h3");
-        heading.textContent = "Care plan";
+        heading.textContent = "What to do";
         section.appendChild(heading);
         model.guidance.filter((item) => item.optional !== true).forEach((item) => {
             const row = document.createElement("article");
-            row.className = "farm-guidance";
+            row.className = "farm-guidance farm-care-step";
+            const copyWrap = document.createElement("div");
             const title = document.createElement("h4");
-            title.textContent = text(item.label) || text(item.task_type || item.taskType);
+            const label = text(item.label) || text(item.task_type || item.taskType);
+            title.textContent = label;
             const when = document.createElement("p");
-            when.textContent = care.intervalText(item.interval_days || item.intervalDays);
-            const copy = document.createElement("p");
-            copy.textContent = text(item.guidance_text || item.guidanceText);
-            row.appendChild(title);
-            row.appendChild(when);
-            row.appendChild(copy);
+            const interval = care.intervalText(item.interval_days || item.intervalDays);
+            const guidance = text(item.guidance_text || item.guidanceText);
+            when.textContent = [interval, guidance].filter(Boolean).join(" · ");
+            copyWrap.appendChild(title);
+            copyWrap.appendChild(when);
+            row.appendChild(copyWrap);
+            const remind = button("Remind me", "btn btn-outline btn-sm farm-remind-btn");
+            remind.setAttribute("aria-label", `Remind me to ${label}`);
+            remind.addEventListener("click", () => turnOnReminder(item.task_type || item.taskType, label));
+            row.appendChild(remind);
             const climate = text(item.climate_note || item.climateNote);
             if (climate) {
                 const note = document.createElement("p");
@@ -938,42 +1041,52 @@
         return section;
     }
 
-    function askCard(model) {
-        const card = document.createElement("section");
-        card.className = "paper-card farm-ask-card";
-        const heading = document.createElement("h3");
-        heading.textContent = `Questions about your ${model.name.toLowerCase()}?`;
-        card.appendChild(heading);
-        const ask = button(`Ask Advisor about ${model.name}`, "btn btn-primary");
-        ask.addEventListener("click", () => {
-            global.dispatchEvent(new CustomEvent("agrivia-chat-open-asset", {
-                detail: {
-                    assetId: model.id,
-                    category: model.kind,
-                    title: model.name,
-                },
-            }));
-            if (typeof global.navigateTo === "function") {
-                global.navigateTo("ai-advisor");
-            }
+    function openAdvisorFor(model) {
+        global.dispatchEvent(new CustomEvent("agrivia-chat-open-asset", {
+            detail: {
+                assetId: model.id,
+                category: model.kind,
+                title: model.name,
+            },
+        }));
+        if (typeof global.navigateTo === "function") {
+            global.navigateTo("ai-advisor");
+        }
+    }
+
+    function turnOnReminder(taskType, label) {
+        const form = document.getElementById("farmReminderForm");
+        if (!form) {
+            return;
+        }
+        const key = text(taskType).toLowerCase();
+        const name = text(label).toLowerCase();
+        const row = Array.from(form.querySelectorAll(".farm-reminder-row")).find((item) => {
+            return (key && item.dataset.task === key) || (name && item.dataset.label === name);
         });
-        card.appendChild(ask);
-        const disclaimer = document.createElement("p");
-        disclaimer.className = "farm-care-status";
-        disclaimer.textContent = model.disclaimer || "Guidance only — estimated ranges, not guarantees.";
-        card.appendChild(disclaimer);
-        return card;
+        const toggle = row && row.querySelector('input[type="checkbox"]');
+        if (!toggle) {
+            form.scrollIntoView({ behavior: "smooth", block: "center" });
+            return;
+        }
+        if (!toggle.checked) {
+            toggle.checked = true;
+            toggle.dispatchEvent(new Event("change"));
+        }
+        form.scrollIntoView({ behavior: "smooth", block: "center" });
+        toggle.focus();
     }
 
     function reminderEditor(asset, model) {
         const form = document.createElement("form");
+        form.id = "farmReminderForm";
         form.className = "paper-card farm-section";
         const heading = document.createElement("h3");
         heading.textContent = "Reminders";
         form.appendChild(heading);
         const lead = document.createElement("p");
         lead.className = "farm-care-status";
-        lead.textContent = "Nothing is sent until you turn a reminder on.";
+        lead.textContent = "Nothing is sent until you turn a reminder on. Save after you change one.";
         form.appendChild(lead);
         const rows = (model.reminders.rows || []).map((row) => ({
             id: row.id || "",
@@ -993,6 +1106,9 @@
         rows.forEach((row, index) => {
             const line = document.createElement("div");
             line.className = "farm-reminder-row";
+            line.dataset.task = text(row.taskType).toLowerCase();
+            line.dataset.label = text(row.label).toLowerCase();
+            line.classList.toggle("is-on", row.enabled);
             const copy = document.createElement("div");
             const name = document.createElement("strong");
             name.textContent = row.label;
@@ -1014,6 +1130,7 @@
             toggle.checked = row.enabled;
             toggle.addEventListener("change", () => {
                 rows[index].enabled = toggle.checked;
+                line.classList.toggle("is-on", toggle.checked);
             });
             line.appendChild(copy);
             line.appendChild(time);
@@ -1393,6 +1510,7 @@
 
     global.AgriviaFarmCareUi = {
         appendCardCare: appendCardCare,
+        carePlanLink: carePlanLink,
         refreshCardFacts: refreshCardFacts,
         renderToday: renderToday,
         openAsset: openAsset,

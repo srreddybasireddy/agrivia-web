@@ -1178,6 +1178,53 @@
         return match ? match[1] : raw;
     }
 
+    function isStockArt(url) {
+        return !url
+            || /\/illustrations\//i.test(url)
+            || /farm-deco-/i.test(url)
+            || /farm-photo-/i.test(url);
+    }
+
+    function categoryPhoto(asset) {
+        const hay = `${text(asset && asset.title)} ${text(asset && asset.kind)} ${text(asset && asset.variety)}`.toLowerCase();
+        if (/\bsaffron\b/.test(hay)) {
+            return "assets/images/farm-photo-saffron.jpg";
+        }
+        if (/\btomato/.test(hay)) {
+            return "assets/images/farm-photo-tomato.jpg";
+        }
+        if (/\blamb/.test(hay)) {
+            return "assets/images/farm-photo-lamb.jpg";
+        }
+        if (/\bsheep\b/.test(hay)) {
+            return "assets/images/farm-photo-sheep.jpg";
+        }
+        if (/\b(chicken|hen|poultry|egg)/.test(hay) || (asset && asset.kind === "Poultry & Eggs")) {
+            return "assets/images/farm-photo-poultry.jpg";
+        }
+        if (/\b(bee|hive)/.test(hay) || (asset && asset.kind === "Birds & Bees")) {
+            return "assets/images/farm-photo-bees.jpg";
+        }
+        if (/\b(fish|shrimp)/.test(hay) || (asset && asset.kind === "Fish & Shrimp")) {
+            return "assets/images/farm-photo-fish.jpg";
+        }
+        if (/\b(cattle|cow|goat|livestock)/.test(hay) || (asset && asset.kind === "Cattle")) {
+            return "assets/images/farm-photo-cattle.jpg";
+        }
+        if (asset && asset.kind === "Crops") {
+            return "assets/images/farm-photo-crops.jpg";
+        }
+        return "assets/images/farm-photo-garden.jpg";
+    }
+
+    function photoFor(asset) {
+        const raw = illustrationFor(asset);
+        if (raw && !isStockArt(raw)) {
+            return raw;
+        }
+        return categoryPhoto(asset);
+    }
+
     return {
         normalizeSummary: normalizeSummary,
         normalizeAsset: normalizeAsset,
@@ -1212,6 +1259,7 @@
         intervalText: intervalText,
         shortMilestoneLabel: shortMilestoneLabel,
         illustrationFor: illustrationFor,
+        photoFor: photoFor,
         ctaLabel: ctaLabel,
     };
 }));

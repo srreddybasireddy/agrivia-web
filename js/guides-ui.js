@@ -535,6 +535,37 @@
         commentsMount.appendChild(form);
     }
 
+    async function paintOwnerActions(guide) {
+        const mount = el("guideOwnerActions");
+        if (!mount || !guide || !guide.slug) {
+            return;
+        }
+        mount.hidden = true;
+        mount.replaceChildren();
+        const auth = global.AgriviaAuth;
+        if (!auth || !auth.isSignedIn()) {
+            return;
+        }
+        let isMine = Boolean(guide.mine);
+        if (!isMine && global.AgriviaGuidesApi && global.AgriviaGuidesApi.mine) {
+            try {
+                const payload = await global.AgriviaGuidesApi.mine();
+                isMine = (payload.guides || []).some((row) => row && row.slug === guide.slug);
+            } catch (err) {
+                isMine = false;
+            }
+        }
+        if (!isMine) {
+            return;
+        }
+        const edit = document.createElement("a");
+        edit.className = "btn btn-outline btn-sm";
+        edit.href = `write.html?edit=${encodeURIComponent(guide.slug)}`;
+        edit.textContent = "Edit guide";
+        mount.appendChild(edit);
+        mount.hidden = false;
+    }
+
     async function renderDetail() {
         const slug = slugFromLocation();
         const article = el("guideArticle");
@@ -620,7 +651,9 @@
             renderVideo(el("guideMediaMount"), guide.media);
             const body = el("guideBody");
             if (body) {
-                const html = String(guide.body_html || "").trim();
+                const raw = String(guide.body_html || "").trim();
+                const format = global.AgriviaGuidesFormat;
+                const html = format && format.displayBodyHtml ? format.displayBodyHtml(raw) : raw;
                 if (html) {
                     setTrustedHtml(body, html);
                 } else {
@@ -633,6 +666,7 @@
                     body.appendChild(empty);
                 }
             }
+            await paintOwnerActions(guide);
             const related = el("guideRelated");
             if (related) {
                 related.replaceChildren();
@@ -826,6 +860,42 @@
         }
     }
 
+    /** One top-rated guide beside the community feed. Stays hidden if none loads. */
+    async function renderHomeGuideCard() {
+        const card = el("homeGuideCard");
+        if (!card) {
+            return;
+        }
+        try {
+            const payload = await global.AgriviaGuidesApi.list({ tab: "all", sort: "rated", limit: 1 });
+            const guide = (payload.guides || [])[0];
+            if (!guide || !guide.title) {
+                return;
+            }
+            const kicker = document.createElement("span");
+            kicker.className = "badge-tag";
+            kicker.textContent = "Guide";
+            const heading = document.createElement("h3");
+            const link = document.createElement("a");
+            link.href = hrefFor(guide);
+            link.textContent = guide.title;
+            heading.appendChild(link);
+            card.replaceChildren(kicker, heading);
+            if (guide.thumbnail_url) {
+                const art = document.createElement("img");
+                art.className = "home-guide-art";
+                art.src = guide.thumbnail_url;
+                art.alt = "";
+                art.loading = "lazy";
+                art.addEventListener("error", () => art.remove());
+                card.prepend(art);
+            }
+            card.hidden = false;
+        } catch (err) {
+            card.hidden = true;
+        }
+    }
+
     function bindGuidesAuth() {
         const auth = global.AgriviaAuth;
         const mount = el("googleSignInBtn");
@@ -878,6 +948,7 @@
         if (el("homeGrowingGuides") || el("footerGuideLinks")) {
             renderHomeGuides();
         }
+        renderHomeGuideCard();
     }
 
     document.addEventListener("DOMContentLoaded", init);

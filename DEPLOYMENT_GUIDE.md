@@ -34,7 +34,8 @@ aws s3 sync . s3://agrivia.ai \
   --exclude ".git/*" \
   --exclude ".DS_Store" \
   --exclude "*.md" \
-  --exclude "cloudflare/*"
+  --exclude "cloudflare/*" \
+  --exclude "mocks/*"
 ```
 
 Then purge Cloudflare cache for `agrivia.ai` if the old page is still showing.

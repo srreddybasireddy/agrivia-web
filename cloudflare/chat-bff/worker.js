@@ -31,7 +31,7 @@ const ILLUSTRATION_MAX = 30;
 const UNAVAILABLE = { error: "The advisor is unavailable right now. Try again shortly." };
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RESERVED_GUIDE_PAGES = new Set(["index", "write", "article"]);
-const ASSET_VER = "20261026-avatar";
+const ASSET_VER = "20261222-colors";
 const GUIDE_CACHE_TTL = 60;
 const ADSENSE = "ca-pub-5524710580723425";
 
@@ -437,6 +437,90 @@ function stripScripts(raw) {
     return String(raw || "").replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "");
 }
 
+function looksLikeMarkdown(text) {
+    return /(^|\n)\s{0,3}#{1,3}\s|\*\*[^*]+\*\*|!\[[^\]]*\]\(https:\/\/[^)]+\)|(^|\n)\s*[-*]\s+\S/m.test(String(text || ""));
+}
+
+function unwrapStoredBody(raw) {
+    const value = String(raw || "").trim();
+    if (!value) {
+        return "";
+    }
+    if (!/<[a-z][\s\S]*>/i.test(value)) {
+        return value;
+    }
+    const unwrapped = value
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<\/p>\s*<p[^>]*>/gi, "\n\n")
+        .replace(/<\/?p[^>]*>/gi, "")
+        .replace(/<\/?(div|span)[^>]*>/gi, "")
+        .replace(/&nbsp;/gi, " ")
+        .replace(/&amp;/gi, "&")
+        .replace(/&lt;/gi, "<")
+        .replace(/&gt;/gi, ">")
+        .replace(/&quot;/gi, "\"")
+        .replace(/&#39;/gi, "'")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    return looksLikeMarkdown(unwrapped) ? unwrapped : value;
+}
+
+function inlineMarkdown(text) {
+    let out = esc(text);
+    out = out.replace(/!\[([^\]]*)\]\((https:\/\/[^)\s]+)\)/g, '<img src="$2" alt="$1" loading="lazy">');
+    out = out.replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2" rel="noopener noreferrer" target="_blank">$1</a>');
+    out = out.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+    out = out.replace(/(^|[^*\n])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+    return out;
+}
+
+function markdownToSafeHtml(source) {
+    const plain = unwrapStoredBody(source);
+    if (!plain) {
+        return "";
+    }
+    if (/<[a-z][\s\S]*>/i.test(plain) && !looksLikeMarkdown(plain)) {
+        return stripScripts(plain);
+    }
+    const blocks = plain.replace(/\r\n/g, "\n").split(/\n{2,}/);
+    const html = [];
+    for (const block of blocks) {
+        const lines = block.split("\n").map((line) => line.trimEnd()).filter((line) => line.trim());
+        if (!lines.length) {
+            continue;
+        }
+        const heading = lines[0].match(/^(#{1,3})\s+(.+)$/);
+        if (heading && lines.length === 1) {
+            const level = Math.min(3, heading[1].length);
+            const tag = level === 1 ? "h2" : `h${level}`;
+            html.push(`<${tag}>${inlineMarkdown(heading[2].trim())}</${tag}>`);
+            continue;
+        }
+        if (lines.every((line) => /^\s*[-*]\s+/.test(line))) {
+            html.push(`<ul>${lines.map((line) => `<li>${inlineMarkdown(line.replace(/^\s*[-*]\s+/, ""))}</li>`).join("")}</ul>`);
+            continue;
+        }
+        if (lines.every((line) => /^\s*\d+\.\s+/.test(line))) {
+            html.push(`<ol>${lines.map((line) => `<li>${inlineMarkdown(line.replace(/^\s*\d+\.\s+/, ""))}</li>`).join("")}</ol>`);
+            continue;
+        }
+        html.push(`<p>${lines.map((line) => inlineMarkdown(line.trim())).join("<br>")}</p>`);
+    }
+    return html.join("");
+}
+
+function displayBodyHtml(raw) {
+    const value = String(raw || "").trim();
+    if (!value) {
+        return "";
+    }
+    const plain = unwrapStoredBody(value);
+    if (looksLikeMarkdown(plain)) {
+        return markdownToSafeHtml(plain);
+    }
+    return stripScripts(value);
+}
+
 function youtubeId(url) {
     const match = String(url || "").match(/(?:youtu\.be\/|v=|embed\/)([A-Za-z0-9_-]{11})/);
     return match ? match[1] : "";
@@ -521,13 +605,14 @@ function guidePage(guide) {
     const title = guide.title || slug;
     const summary = guide.summary || "";
     const url = `https://agrivia.ai/guides/${slug}`;
-    const body = stripScripts(guide.body_html || "").trim()
+    const body = displayBodyHtml(guide.body_html || "").trim()
         || (guide.format === "video"
             ? `<p>${esc(summary)}</p>`
             : "<p>This guide has no article text yet.</p>");
     const authorLine = guide.source === "user"
         ? `<p class="guide-author" id="guideAuthor">${esc(guide.author_name ? `Written by ${guide.author_name}` : "Written by a reader")}</p>`
         : '<p class="guide-author" id="guideAuthor" hidden></p>';
+    const ownerActions = '<div class="guide-owner-actions" id="guideOwnerActions" hidden></div>';
     const topics = (guide.topics || [])
         .map((topic) => `<span class="guide-topic-chip">${esc(topic)}</span>`)
         .join("");
@@ -618,6 +703,7 @@ function guidePage(guide) {
                 <p id="guideSummary">${esc(summary)}</p>
                 ${authorLine}
                 <div class="guide-topics" id="guideTopics">${topics}</div>
+                ${ownerActions}
                 <p class="guide-disclosure">Guidance only, not a vet diagnosis or a lab soil test. Confirm treatment with local extension or a vet.</p>
             </div>
             ${mediaMarkup(guide)}

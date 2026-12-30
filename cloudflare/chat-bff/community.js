@@ -48,6 +48,10 @@ function milesBetween(a, b) {
     if (!a || !b || typeof a.lat !== "number" || typeof b.lat !== "number") {
         return null;
     }
+    // Older posts saved a missing location as 0, 0.
+    if (b.lat === 0 && b.lng === 0) {
+        return null;
+    }
     const R = 3958.8;
     const dLat = ((b.lat - a.lat) * Math.PI) / 180;
     const dLon = ((b.lng - a.lng) * Math.PI) / 180;
@@ -692,7 +696,13 @@ export async function handleCommunity(request, env, fetchOrigin) {
             ordered.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
         } else if (viewerPoint) {
             ordered = ordered
-                .map((post) => ({ post, miles: milesBetween(viewerPoint, { lat: post.lat, lng: post.lng }) }))
+                .map((post) => {
+                    const miles = milesBetween(viewerPoint, { lat: post.lat, lng: post.lng });
+                    // No saved location: a matching ZIP still counts as nearby.
+                    const viewerZip = (url.searchParams.get("zip") || "").trim();
+                    const sameZip = miles === null && viewerZip && post.zipCode === viewerZip;
+                    return { post, miles: sameZip ? 0 : miles };
+                })
                 .filter((row) => row.miles === null || row.miles <= NEAR_MILES)
                 .sort((a, b) => {
                     if (a.miles === null && b.miles === null) {
@@ -800,7 +810,7 @@ export async function handleCommunity(request, env, fetchOrigin) {
                 reports: [],
                 createdAt: new Date().toISOString(),
             };
-            if (!Number.isFinite(post.lat) || !Number.isFinite(post.lng)) {
+            if (!Number.isFinite(post.lat) || !Number.isFinite(post.lng) || (post.lat === 0 && post.lng === 0)) {
                 post.lat = null;
                 post.lng = null;
             }
@@ -827,7 +837,7 @@ export async function handleCommunity(request, env, fetchOrigin) {
             reports: [],
             createdAt: new Date().toISOString(),
         };
-        if (!Number.isFinite(post.lat) || !Number.isFinite(post.lng)) {
+        if (!Number.isFinite(post.lat) || !Number.isFinite(post.lng) || (post.lat === 0 && post.lng === 0)) {
             post.lat = null;
             post.lng = null;
         }
