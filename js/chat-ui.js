@@ -311,6 +311,8 @@
         let followUpTimer = 0;
         let followUpSeq = 0;
         let lastWelcomeGreeting = "";
+        let starterSuggestions = [];
+        let startersLoaded = false;
         const defaultTitle = welcomeTitle ? welcomeTitle.textContent : "What are you working on today?";
         const defaultPlaceholder = input.getAttribute("placeholder") || "";
         const askLines = [];
@@ -781,7 +783,7 @@
         function applyWelcomeCopy() {
             const ctx = farmAdvisorContext();
             if (welcomeTitle) {
-                welcomeTitle.textContent = ctx ? "Welcome to the Agrivia advisor" : defaultTitle;
+                welcomeTitle.textContent = ctx ? "What can I help with today?" : defaultTitle;
             }
             if (welcomeLead) {
                 welcomeLead.hidden = true;
@@ -818,6 +820,7 @@
                 rail.hidden = !ctx;
             }
             applyWelcomeCopy();
+            renderStarterChips();
             if (!ctx || !assetsEl) {
                 if (assetsEl) {
                     assetsEl.replaceChildren();
@@ -985,33 +988,121 @@
             return followUps.slice(0, 4);
         }
 
-        function renderStarterChips(suggestions) {
+        function starterItems() {
+            return starterSuggestions
+                .map(asChip)
+                .filter((chip) => chip && !isGenericChip(chip.query) && !isGenericChip(chip.label));
+        }
+
+        /** Up to three questions about items saved on this farm. */
+        function farmStarterItems() {
+            const ctx = farmAdvisorContext();
+            if (!ctx) {
+                return [];
+            }
+            const care = global.AgriviaFarmCare;
+            return ctx.assets.filter((asset) => asset.id && asset.title).slice(0, 3).map((asset) => {
+                const name = care && care.displayName ? (care.displayName(asset.title) || asset.title) : asset.title;
+                const isPlant = asset.kind === "Garden" || asset.kind === "Crops";
+                let query = `What should I do next for ${name}?`;
+                if (asset.status === "Planning") {
+                    query = isPlant ? `When should I plant ${name}?` : `What do I need ready for ${name}?`;
+                } else if (!isPlant) {
+                    query = `What care is due this month for ${name}?`;
+                }
+                return {
+                    label: query,
+                    query: query,
+                    asset: asset,
+                    image: care && care.photoFor ? care.photoFor(asset) : (care && care.illustrationFor ? care.illustrationFor(asset) : asset.imageUrl),
+                };
+            });
+        }
+
+        function starterButton(item) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "job-chip";
+            button.setAttribute("data-query", item.query);
+            if (item.asset) {
+                button.setAttribute("data-asset-id", item.asset.id);
+                button.setAttribute("data-kind", item.asset.kind || "");
+                button.setAttribute("data-title", item.asset.title || "");
+            }
+            if (item.image) {
+                const art = document.createElement("img");
+                art.className = "job-chip-art";
+                art.src = item.image;
+                art.alt = "";
+                art.addEventListener("error", () => art.remove());
+                button.appendChild(art);
+            }
+            const label = document.createElement("span");
+            label.textContent = item.label;
+            button.appendChild(label);
+            return button;
+        }
+
+        function renderStarterChips() {
             if (!jobChips) {
                 return;
             }
+            const farmItems = farmStarterItems();
+            const items = farmItems.concat(starterItems()).slice(0, farmItems.length ? 6 : 4);
             jobChips.replaceChildren();
-            const items = (suggestions || [])
-                .map(asChip)
-                .filter((chip) => chip && !isGenericChip(chip.query) && !isGenericChip(chip.label))
-                .slice(0, 4);
-            if (!items.length) {
+            if (items.length) {
+                items.forEach((item) => jobChips.appendChild(starterButton(item)));
+            } else if (startersLoaded) {
                 const browse = document.createElement("a");
                 browse.href = "guides/index.html";
                 browse.className = "btn btn-outline job-chips-fallback";
                 browse.textContent = "Browse guides";
                 jobChips.appendChild(browse);
-                jobChips.hidden = false;
+            }
+            // Farm data also refreshes after each answer; stay hidden during a conversation.
+            jobChips.hidden = !jobChips.childElementCount || Boolean(empty && empty.hidden);
+        }
+
+        function openAdvisorView() {
+            if (typeof global.navigateTo === "function") {
+                global.navigateTo("ai-advisor");
+            } else {
+                window.location.hash = "ai-advisor";
+            }
+        }
+
+        function askFromHome(query) {
+            openAdvisorView();
+            sendQuery(query);
+        }
+
+        function renderHomeAsk() {
+            const row = el("homeAskChips");
+            if (row) {
+                renderChips(row, starterItems().slice(0, 2), askFromHome);
+            }
+        }
+
+        function bindHomeAsk() {
+            const homeForm = el("homeAskForm");
+            const homeInput = el("homeAskInput");
+            if (!homeForm || !homeInput) {
                 return;
             }
-            items.forEach((item) => {
-                const button = document.createElement("button");
-                button.type = "button";
-                button.className = "job-chip";
-                button.setAttribute("data-query", item.query);
-                button.textContent = item.label;
-                jobChips.appendChild(button);
+            homeForm.addEventListener("submit", (event) => {
+                event.preventDefault();
+                const query = homeInput.value.trim();
+                if (!query) {
+                    return;
+                }
+                if (isSending) {
+                    // An answer is still loading; keep the typed question for later.
+                    openAdvisorView();
+                    return;
+                }
+                homeInput.value = "";
+                askFromHome(query);
             });
-            jobChips.hidden = false;
         }
 
         function showDefaultChips() {
@@ -1022,12 +1113,21 @@
             }
         }
 
-        function onChipClick(event) {
+        async function onChipClick(event) {
             const chip = event.target.closest("[data-query]");
             if (!chip || isSending) {
                 return;
             }
-            sendQuery(chip.getAttribute("data-query"));
+            const query = chip.getAttribute("data-query");
+            const assetId = chip.getAttribute("data-asset-id");
+            if (assetId) {
+                await focusAsset({
+                    assetId: assetId,
+                    category: chip.getAttribute("data-kind") || "",
+                    title: chip.getAttribute("data-title") || "",
+                });
+            }
+            sendQuery(query);
         }
 
         if (chips) {
@@ -1051,6 +1151,7 @@
             });
         }
 
+        bindHomeAsk();
         renderActiveCategory();
         syncGuestHint();
         syncFarmAdvisorLayout();
@@ -1105,14 +1206,16 @@
                 setAskLines(welcome.askPrompts);
                 applyWelcomeCopy();
                 startAskRotate();
-                const starters = [];
-                (welcome.suggestions || []).forEach((item) => starters.push(item));
-                renderStarterChips(starters);
+                starterSuggestions = welcome.suggestions || [];
+                startersLoaded = true;
+                renderStarterChips();
+                renderHomeAsk();
             })
             .catch(() => {
                 setAskLines([]);
                 applyWelcomeCopy();
-                renderStarterChips([]);
+                startersLoaded = true;
+                renderStarterChips();
             });
     }
 

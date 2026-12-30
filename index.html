@@ -20,7 +20,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,400;0,500;0,600;0,700;1,400&amp;family=Source+Serif+4:opsz,wght@8..60,500;8..60,600;8..60,700&amp;display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="css/style.css?v=20261126-footer">
+    <link rel="stylesheet" href="css/style.css?v=20261230-farmside">
     <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-5524710580723425" crossorigin="anonymous"></script>
     <script type="application/ld+json">
     {
@@ -125,7 +125,7 @@
 
             <div class="hero-section hero-banner">
                 <div class="container hero-banner-frame">
-                    <img class="hero-scene" src="assets/images/hero-banner-complete-farm.png" width="1280" height="720" alt="Illustration of a homestead with a goat, chickens, garden beds, and a barn. Not an Agrivia field trial.">
+                    <img class="hero-scene" src="assets/images/hero-backyard-homestead.jpg" width="1280" height="720" alt="Illustration of a backyard homestead with a young goat, three hens, raised beds of tomatoes and greens, and a wooden coop. Not an Agrivia field trial.">
                     <div class="hero-copy">
                     <p class="hero-badge" id="heroBadge">For homesteaders and new backyard growers</p>
                     <h1 class="hero-title" id="heroTitle">Grow plants and raise animals with confidence</h1>
@@ -167,16 +167,52 @@
                             <button type="button" class="community-tab" data-community-rank="top" aria-pressed="false">Top rated</button>
                             <button type="button" class="community-tab" data-community-rank="for_you" aria-pressed="false">For you</button>
                         </div>
-                        <button type="button" class="btn btn-outline btn-pill community-share" id="communityShare">
+                        <button type="button" class="btn btn-outline btn-pill community-share" data-community-share aria-label="Share your post">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                                 <path d="M4 20l3.2-10.5L20 4l-5.5 12.8L4 20z" stroke-linejoin="round"></path>
                                 <path d="M12.2 8.2L16.8 12"></path>
                             </svg>
-                            Share your post
+                            <span>Share<span class="community-share-wide"> your post</span></span>
                         </button>
                     </div>
                     <p class="community-status" id="communityStatus" hidden></p>
-                    <div class="community-grid" id="communityGrid"></div>
+                    <div class="community-layout">
+                        <div class="community-grid" id="communityGrid"></div>
+                        <aside class="community-side" aria-label="Farm, advisor and community tools">
+                            <section class="community-side-card paper-card home-farm-card" aria-labelledby="homeFarmHeading">
+                                <div class="home-card-head">
+                                    <h3 id="homeFarmHeading">Your farm today</h3>
+                                    <span class="farm-due-badge" id="homeFarmBadge" hidden></span>
+                                </div>
+                                <div id="homeFarmBody">
+                                    <p>Keep your beds and animals in one place, with care reminders for each.</p>
+                                </div>
+                                <p class="farm-care-status is-error" id="homeFarmNote" role="status" hidden></p>
+                                <a href="#farm" class="home-card-link" id="homeFarmLink" onclick="navigateTo('farm')">Open your farm →</a>
+                            </section>
+                            <section class="community-side-card paper-card home-ask-card" id="ai-advisor-preview" aria-labelledby="homeAskHeading">
+                                <h3 id="homeAskHeading">Ask the advisor</h3>
+                                <form class="home-ask-form" id="homeAskForm">
+                                    <label class="visually-hidden" for="homeAskInput">Garden or livestock question</label>
+                                    <input class="form-input" id="homeAskInput" name="query" maxlength="2000" autocomplete="off" placeholder="Beds, cattle, goats, coops…" required>
+                                    <button type="submit" class="btn btn-primary btn-sm">Ask</button>
+                                </form>
+                                <div class="home-ask-chips" id="homeAskChips" hidden></div>
+                                <p class="home-ask-note">Guidance only, not a vet or extension visit.</p>
+                            </section>
+                            <div class="community-side-card paper-card home-share-card">
+                                <h3>Share with the community</h3>
+                                <p>Post text, a photo, or a 60-second video.</p>
+                                <button type="button" class="btn btn-primary btn-pill btn-sm" data-community-share>Share your post</button>
+                            </div>
+                            <div class="community-side-card paper-card" id="communityPlaceCard" hidden>
+                                <h3>See posts near you</h3>
+                                <p>Add a ZIP on Farm, or allow location, to limit the feed to 25 miles.</p>
+                                <a href="#farm" class="btn btn-outline btn-pill btn-sm" onclick="navigateTo('farm')">Add your ZIP</a>
+                            </div>
+                            <div class="community-side-card paper-card home-guide-card" id="homeGuideCard" hidden></div>
+                        </aside>
+                    </div>
                     <p class="trust-line">Grower posts are not a vet diagnosis or extension visit. Photo and video storage is capped; unliked or reported media is removed first when that cap is reached, then the oldest.</p>
                 </div>
             </section>
@@ -209,20 +245,10 @@
                 </form>
             </dialog>
 
-
-            <section class="advisor-strip-section" id="ai-advisor-preview">
-                <div class="container">
-                    <div class="advisor-strip paper-card">
-                        <div class="advisor-strip-copy">
-                            <span class="badge-tag">Advisor</span>
-                            <h2>Ask about beds, cattle, goats, and coops</h2>
-                            <p>Same advisory API the apps use. Guests chat without an account. Sign in later to save a farm profile.</p>
-                            <p class="trust-line">Guidance only — not a vet or extension visit.</p>
-                        </div>
-                        <a href="#ai-advisor" class="btn btn-primary" onclick="navigateTo('ai-advisor')">Open the advisor</a>
-                    </div>
-                </div>
-            </section>
+            <dialog class="community-viewer" id="communityViewer" aria-label="Community video">
+                <button type="button" class="community-viewer-close" id="communityViewerClose">Close</button>
+                <video id="communityViewerVideo" playsinline controls preload="metadata"></video>
+            </dialog>
 
         </section>
 
@@ -233,7 +259,7 @@
                         <p class="advisor-farm-kicker">Your farm</p>
                         <div class="advisor-farm-meta">
                             <p class="advisor-farm-place" id="advisorFarmPlace"></p>
-                            <a href="#farm" class="advisor-farm-open" onclick="navigateTo('farm')">Your farm</a>
+                            <a href="#farm" class="advisor-farm-open" onclick="navigateTo('farm')">Open farm</a>
                         </div>
                         <div class="advisor-farm-assets" id="advisorFarmAssets"></div>
                     </aside>
@@ -277,9 +303,23 @@
             <div class="container section-padding farm-page">
                 <div class="farm-masthead">
                     <div class="farm-masthead-copy">
-                        <span class="badge-tag">Farm</span>
                         <h1 class="page-title">Your farm</h1>
                         <p class="farm-place-line" id="farmPlaceLine" hidden></p>
+                    </div>
+                    <div class="farm-toolbar" id="farmToolbar" hidden>
+                        <div class="farm-kpi" id="farmKpiBanner"></div>
+                        <div class="farm-view-toggle" id="farmViewToggle" role="group" aria-label="Farm layout">
+                            <button type="button" class="farm-view-btn" data-farm-view="grid" aria-pressed="true" aria-label="Card view">
+                                <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1"></rect><rect x="9" y="1.5" width="5.5" height="5.5" rx="1"></rect><rect x="1.5" y="9" width="5.5" height="5.5" rx="1"></rect><rect x="9" y="9" width="5.5" height="5.5" rx="1"></rect></svg>
+                            </button>
+                            <button type="button" class="farm-view-btn" data-farm-view="list" aria-pressed="false" aria-label="List view">
+                                <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2" width="13" height="2.2" rx="1"></rect><rect x="1.5" y="6.9" width="13" height="2.2" rx="1"></rect><rect x="1.5" y="11.8" width="13" height="2.2" rx="1"></rect></svg>
+                            </button>
+                        </div>
+                        <div class="farm-masthead-actions" id="farmMastheadActions">
+                            <a href="#ai-advisor" class="btn btn-outline btn-pill" onclick="navigateTo('ai-advisor')">Ask advisor</a>
+                            <button type="button" class="btn btn-primary btn-pill" id="farmAddJump">+ Add</button>
+                        </div>
                     </div>
                 </div>
                 <div class="paper-card farm-guest" id="farmGuest">
@@ -302,9 +342,6 @@
                     </div>
                 </div>
                 <div id="farmSigned" hidden>
-                    <div class="farm-today-wrap" id="farmToday" hidden>
-                        <div id="farmTodayBody"></div>
-                    </div>
                     <section class="farm-detail" id="farmDetail" hidden>
                         <button type="button" class="farm-care-link" id="farmDetailBack">← Back to your farm</button>
                         <div id="farmDetailBody"></div>
@@ -313,9 +350,17 @@
                     <p class="farm-status" id="farmLoadStatus" hidden></p>
                     <p class="farm-profile-hint" id="farmProfileHint" hidden>Add your name and ZIP so Advisor can place this farm.</p>
                     <div class="farm-next" id="farmNextQuestion" hidden></div>
-                    <div class="farm-kpi" id="farmKpiBanner"></div>
                     <div class="farm-care-banner" id="farmCareBanner" hidden></div>
+                    <div class="farm-board">
                     <div class="farm-asset-grid" id="farmAssetGrid"></div>
+                    <aside class="farm-side" id="farmSide">
+                        <div class="farm-today-wrap" id="farmToday" hidden>
+                            <div id="farmTodayBody"></div>
+                        </div>
+                        <section class="farm-place-card paper-card" id="farmPlaceCard" hidden></section>
+                        <section class="farm-setup-card" id="farmSetupCard" hidden></section>
+                    </aside>
+                    </div>
                     <p class="farm-empty" id="farmEmpty" hidden>Nothing saved yet. <a href="#ai-advisor" onclick="navigateTo('ai-advisor')">Ask Advisor</a> about what you keep, or add one below.</p>
                     <form class="paper-card farm-card farm-add-card" id="farmAssetForm">
                         <h2>Add to your farm</h2>
@@ -415,17 +460,17 @@
 
     <script src="js/config.js?v=20261117-qdelay"></script>
     <script src="js/guides-api.js?v=20261022-farmid"></script>
-    <script src="js/guides-ui.js?v=20260913-hero-m"></script>
+    <script src="js/guides-ui.js?v=20261230-tools"></script>
     <script src="js/chat-api.js?v=20261117-qdelay"></script>
     <script src="js/auth.js?v=20261003-signin"></script>
-    <script src="js/farm-care.js?v=20261102-livestock"></script>
-    <script src="js/farm-preview.js?v=20261102-livestock"></script>
+    <script src="js/farm-care.js?v=20261230-farmboard"></script>
+    <script src="js/farm-preview.js?v=20261230-farmboard"></script>
     <script src="js/farm-api.js?v=20261102-livestock"></script>
-    <script src="js/farm-ui.js?v=20261102-livestock"></script>
-    <script src="js/farm-care-ui.js?v=20261102-livestock"></script>
+    <script src="js/farm-ui.js?v=20261230-farmboard"></script>
+    <script src="js/farm-care-ui.js?v=20261230-farmboard"></script>
     <script src="js/community-api.js?v=20261120-community"></script>
-    <script src="js/community-ui.js?v=20261120-community"></script>
-    <script src="js/chat-ui.js?v=20261118-openhist"></script>
+    <script src="js/community-ui.js?v=20261230-posts"></script>
+    <script src="js/chat-ui.js?v=20261230-farmboard"></script>
     <script src="js/main.js?v=20261006-worksheet"></script>
 </body>
 </html>

@@ -12,6 +12,10 @@
     let rank = "near";
     let viewer = { lat: null, lng: null, zip: "", name: "", id: "" };
     let posts = [];
+    const phoneLayout = global.matchMedia("(max-width: 768px)");
+    const captionObserver = typeof ResizeObserver === "function"
+        ? new ResizeObserver((entries) => entries.forEach((entry) => syncCaptionToggle(entry.target)))
+        : null;
 
     function el(id) {
         return document.getElementById(id);
@@ -46,7 +50,10 @@
             return `${hours}h`;
         }
         const days = Math.round(hours / 24);
-        return `${days}d`;
+        if (days < 7) {
+            return `${days}d`;
+        }
+        return `${Math.floor(days / 7)}w`;
     }
 
     function emailLocalPart(email) {
@@ -102,6 +109,71 @@
         return String(text || "").trim();
     }
 
+    const TITLE_MAX = 90;
+    const LABEL_MAX = 40;
+    const HASHTAG_LINE = /^(#[\p{L}\p{N}_]+\s*)+$/u;
+    const LINE_ICON = /^(\p{Extended_Pictographic}\uFE0F?(?:\u200D\p{Extended_Pictographic}\uFE0F?)*|\p{RI}{2})\s*(?=\S)/u;
+
+    /** Splits a caption into its headline, its text, and the hashtags on its last line. */
+    function captionParts(post) {
+        const lines = captionText(post.caption).replace(/\r\n?/g, "\n").split("\n");
+        const lastLine = lines[lines.length - 1].trim();
+        const hashtags = lines.length > 1 && HASHTAG_LINE.test(lastLine) ? lastLine.split(/\s+/) : [];
+        if (hashtags.length) {
+            lines.pop();
+        }
+        const hasTitle = lines[0].length <= TITLE_MAX && !/https?:\/\//.test(lines[0]);
+        const title = hasTitle ? lines.shift().replace(/\*\*/g, "") : "";
+        return { title: title, body: lines.join("\n").trim(), hashtags: hashtags };
+    }
+
+    /** Escapes the text first, then adds bold for **words** and makes web links clickable. */
+    function inlineHtml(text) {
+        return escapeHtml(text)
+            .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+            .replace(/https?:\/\/(?:[^\s<&]|&amp;)+/g, (match) => {
+                const url = match.replace(/[.,!?:)*]+$/, "");
+                const ownSite = /^https:\/\/(www\.)?agrivia\.ai(\/|$)/.test(url);
+                const target = ownSite ? "" : " target=\"_blank\" rel=\"noopener noreferrer nofollow\"";
+                return `<a class="community-link" href="${url}"${target}>${url.replace(/^https?:\/\/(www\.)?/, "")}</a>${match.slice(url.length)}`;
+            });
+    }
+
+    function paragraphHtml(text, canBeLabel) {
+        let style = "";
+        if (canBeLabel && text.length <= LABEL_MAX && !/[.!?]$/.test(text)) {
+            style = " class=\"community-label\"";
+        } else if (text.length <= TITLE_MAX && text.endsWith("?")) {
+            style = " class=\"community-key\"";
+        }
+        return `<p${style}>${inlineHtml(text)}</p>`;
+    }
+
+    /** Lines that start with an emoji become highlighted points; other lines stay as paragraphs. */
+    function captionHtml(caption) {
+        return caption.body.split(/\n\s*\n/).map((block, index) => {
+            const html = [];
+            let plain = [];
+            const flush = () => {
+                if (plain.length) {
+                    html.push(paragraphHtml(plain.join("\n"), Boolean(caption.title) && index === 0));
+                    plain = [];
+                }
+            };
+            block.split("\n").map((line) => line.trim()).filter(Boolean).forEach((line) => {
+                const icon = line.match(LINE_ICON);
+                if (!icon) {
+                    plain.push(line);
+                    return;
+                }
+                flush();
+                html.push(`<p class="community-point"><span class="community-point-icon" aria-hidden="true">${icon[1]}</span>${inlineHtml(line.slice(icon[0].length))}</p>`);
+            });
+            flush();
+            return html.join("");
+        }).join("");
+    }
+
     function setStatus(message, isError) {
         const node = el("communityStatus");
         if (!node) {
@@ -110,6 +182,18 @@
         node.hidden = !message;
         node.textContent = message || "";
         node.classList.toggle("is-error", Boolean(isError));
+        node.classList.remove("is-place-hint");
+    }
+
+    function setPlaceHint(visible) {
+        const card = el("communityPlaceCard");
+        if (card) {
+            card.hidden = !visible;
+        }
+        if (visible && posts.length) {
+            setStatus(`Showing recent posts. Add a ZIP on Farm, or allow location, to limit the feed to ${api.NEAR_MILES} miles.`, false);
+            el("communityStatus").classList.add("is-place-hint");
+        }
     }
 
     function requireSignIn(action) {
@@ -151,8 +235,8 @@
         return "";
     }
 
-    function tagsBlock(post) {
-        const tags = Array.isArray(post.tags) ? post.tags.filter(Boolean).slice(0, 6) : [];
+    function tagsBlock(post, hashtags) {
+        const tags = (Array.isArray(post.tags) ? post.tags.filter(Boolean) : []).concat(hashtags).slice(0, 8);
         if (!tags.length) {
             return "";
         }
@@ -189,6 +273,18 @@
         `;
     }
 
+    function captionBlock(caption) {
+        const title = caption.title ? `<h3 class="community-post-title">${escapeHtml(caption.title)}</h3>` : "";
+        if (!caption.body) {
+            return title;
+        }
+        return `
+            ${title}
+            <div class="community-caption">${captionHtml(caption)}</div>
+            <button type="button" class="community-more" data-caption-toggle aria-expanded="false" hidden>Show more</button>
+        `;
+    }
+
     function commentsBlock(post) {
         const comments = Array.isArray(post.comments) ? post.comments : [];
         const items = comments.map((comment) => `
@@ -200,22 +296,64 @@
                 <button type="button" class="community-report" data-report-comment="${escapeHtml(post.id)}" data-comment-id="${escapeHtml(comment.id)}" aria-label="Report comment">Report</button>
             </li>
         `).join("");
+        return `<ul class="community-comments">${items || "<li class=\"community-comment-empty\">No comments yet.</li>"}</ul>`;
+    }
+
+    function commentForm(post) {
         return `
-            <div class="community-comments" hidden data-comments-for="${escapeHtml(post.id)}">
-                <ul>${items || "<li class=\"community-comment-empty\">No comments yet.</li>"}</ul>
-                <form class="community-comment-form" data-comment-form="${escapeHtml(post.id)}">
-                    <label class="visually-hidden" for="comment-${escapeHtml(post.id)}">Comment</label>
-                    <input id="comment-${escapeHtml(post.id)}" class="form-input" maxlength="400" placeholder="Write a comment">
-                    <button type="submit" class="btn btn-primary btn-sm">Reply</button>
-                </form>
-            </div>
+            <form class="community-comment-form" data-comment-form="${escapeHtml(post.id)}">
+                <label class="visually-hidden" for="comment-${escapeHtml(post.id)}">Comment</label>
+                <input id="comment-${escapeHtml(post.id)}" class="form-input" maxlength="400" placeholder="Write a comment">
+                <button type="submit" class="btn btn-primary btn-sm">Reply</button>
+            </form>
         `;
+    }
+
+    function commentCountLabel(post) {
+        return `Comment ${Number(post.commentCount) || 0}`;
+    }
+
+    function postCard(post) {
+        const card = document.createElement("article");
+        const media = mediaBlock(post);
+        const name = authorLabel(post);
+        const miles = milesLabel(post);
+        const caption = captionParts(post);
+        card.className = "community-card paper-card";
+        card.classList.toggle("is-tall", Boolean(media) && post.type === "video");
+        card.setAttribute("data-post-id", post.id);
+        card.innerHTML = `
+            <div class="community-who">
+                <span class="community-av" aria-hidden="true">${escapeHtml((name || "G").slice(0, 1).toUpperCase())}</span>
+                <strong>${escapeHtml(name)}</strong>
+                <span class="community-time">${escapeHtml(timeAgo(post.createdAt))}</span>
+                ${miles ? `<span class="community-meta">${escapeHtml(miles)}</span>` : ""}
+            </div>
+            ${media}
+            <div class="community-actions">
+                ${likeControl(post, Boolean(post.liked))}
+                <button type="button" class="community-toggle-comments" data-toggle-comments="${escapeHtml(post.id)}">${commentCountLabel(post)}</button>
+                ${post.mine
+                    ? `<button type="button" class="community-delete" data-delete-post="${escapeHtml(post.id)}" aria-label="Delete your post">Delete</button>`
+                    : `<button type="button" class="community-report" data-report-post="${escapeHtml(post.id)}" aria-label="Report post">Report</button>`}
+            </div>
+            <div class="community-body">
+                ${captionBlock(caption)}
+                ${tagsBlock(post, caption.hashtags)}
+                ${commentsBlock(post)}
+            </div>
+            ${commentForm(post)}
+        `;
+        return card;
     }
 
     function renderPosts() {
         const grid = el("communityGrid");
         if (!grid) {
             return;
+        }
+        if (captionObserver) {
+            captionObserver.disconnect();
         }
         grid.replaceChildren();
         if (!posts.length) {
@@ -225,104 +363,136 @@
             renderEmpty("No community posts yet", nearHint);
             return;
         }
-        posts.forEach((post) => {
-            const card = document.createElement("article");
-            card.className = "community-card paper-card";
-            const liked = Boolean(post.liked);
-            const name = authorLabel(post);
-            const miles = milesLabel(post);
-            const caption = captionText(post.caption);
-            card.innerHTML = `
-                <div class="community-who">
-                    <span class="community-av" aria-hidden="true">${escapeHtml((name || "G").slice(0, 1).toUpperCase())}</span>
-                    <strong>${escapeHtml(name)}</strong>
-                    <span class="community-time">${escapeHtml(timeAgo(post.createdAt))}</span>
-                    ${miles ? `<span class="community-meta">${escapeHtml(miles)}</span>` : ""}
-                </div>
-                ${caption ? `<p class="community-caption">${escapeHtml(caption)}</p>` : ""}
-                ${mediaBlock(post)}
-                ${tagsBlock(post)}
-                <div class="community-actions">
-                    ${likeControl(post, liked)}
-                    <button type="button" class="community-toggle-comments" data-toggle-comments="${escapeHtml(post.id)}">Comment ${Number(post.commentCount) || 0}</button>
-                    ${post.mine
-                        ? `<button type="button" class="community-delete" data-delete-post="${escapeHtml(post.id)}" aria-label="Delete your post">Delete</button>`
-                        : `<button type="button" class="community-report" data-report-post="${escapeHtml(post.id)}" aria-label="Report post">Report</button>`}
-                </div>
-                ${commentsBlock(post)}
-            `;
-            grid.appendChild(card);
-        });
+        posts.forEach((post) => grid.appendChild(postCard(post)));
         bindMediaFrames(grid);
+        grid.querySelectorAll(".community-caption").forEach((caption) => {
+            syncCaptionToggle(caption);
+            if (captionObserver) {
+                captionObserver.observe(caption);
+            }
+        });
     }
 
-    function minFeedRatio() {
-        return window.matchMedia("(min-width: 768px)").matches ? 16 / 10 : 4 / 5;
-    }
-
-    function clampFeedRatio(width, height) {
-        const min = minFeedRatio();
-        if (!width || !height) {
-            return min;
-        }
-        return Math.min(1.91, Math.max(min, width / height));
-    }
-
-    function applyMediaRatio(frame, width, height) {
-        if (!frame) {
+    function syncCaptionToggle(caption) {
+        const button = caption.nextElementSibling;
+        if (!button || !button.matches("[data-caption-toggle]")) {
             return;
         }
-        frame.style.aspectRatio = String(clampFeedRatio(width, height));
+        const open = caption.classList.contains("is-open");
+        const clipped = !open && caption.scrollHeight > caption.clientHeight + 1;
+        button.hidden = !open && !clipped;
+        caption.classList.toggle("is-clipped", clipped);
+    }
+
+    function toggleCaption(button) {
+        const caption = button.previousElementSibling;
+        const open = caption.classList.toggle("is-open");
+        button.setAttribute("aria-expanded", open ? "true" : "false");
+        button.textContent = open ? "Show less" : "Show more";
+    }
+
+    function applyMediaShape(frame, width, height) {
+        if (!frame || !width || !height) {
+            return;
+        }
+        frame.style.setProperty("--media-ratio", String(width / height));
+        const card = frame.closest(".community-card");
+        if (card) {
+            card.classList.toggle("is-tall", width < height);
+        }
     }
 
     function bindMediaFrames(grid) {
-        if (!grid) {
-            return;
-        }
         grid.querySelectorAll(".community-photo img").forEach((image) => {
-            const frame = image.closest(".community-photo");
+            const fit = () => applyMediaShape(image.closest(".community-photo"), image.naturalWidth, image.naturalHeight);
             if (image.naturalWidth) {
-                applyMediaRatio(frame, image.naturalWidth, image.naturalHeight);
+                fit();
             } else {
-                image.addEventListener("load", () => {
-                    applyMediaRatio(frame, image.naturalWidth, image.naturalHeight);
-                }, { once: true });
+                image.addEventListener("load", fit, { once: true });
             }
         });
         grid.querySelectorAll(".community-photo video").forEach((video) => {
-            const frame = video.closest(".community-photo");
-            const fit = () => applyMediaRatio(frame, video.videoWidth, video.videoHeight);
+            const fit = () => applyMediaShape(video.closest(".community-photo"), video.videoWidth, video.videoHeight);
             if (video.videoWidth) {
                 fit();
             } else {
                 video.addEventListener("loadedmetadata", fit, { once: true });
             }
-            video.addEventListener("play", () => frame && frame.classList.add("is-playing"));
-            video.addEventListener("pause", () => frame && frame.classList.remove("is-playing"));
-            video.addEventListener("ended", () => frame && frame.classList.remove("is-playing"));
         });
     }
 
-    function toggleVideo(button) {
-        const frame = button.closest(".community-photo");
-        const video = frame && frame.querySelector("video");
-        if (!video) {
+    function pauseFeedVideos(except) {
+        document.querySelectorAll(".community-photo video").forEach((video) => {
+            if (video !== except) {
+                video.pause();
+            }
+        });
+    }
+
+    function playWithSound(video) {
+        video.muted = false;
+        video.play().catch(() => {
+            video.muted = true;
+            return video.play();
+        }).catch(() => {
+            setStatus("That video could not be played.", true);
+        });
+    }
+
+    function closeViewer() {
+        const dialog = el("communityViewer");
+        const viewerVideo = el("communityViewerVideo");
+        if (viewerVideo) {
+            viewerVideo.pause();
+            viewerVideo.removeAttribute("src");
+            viewerVideo.load();
+        }
+        if (dialog && dialog.open) {
+            dialog.close();
+        }
+    }
+
+    function openViewer(sourceVideo) {
+        const dialog = el("communityViewer");
+        const viewerVideo = el("communityViewerVideo");
+        if (!dialog || !viewerVideo || !sourceVideo || !sourceVideo.currentSrc && !sourceVideo.src) {
             return;
         }
-        if (video.paused) {
-            document.querySelectorAll(".community-photo video").forEach((other) => {
-                if (other !== video) {
-                    other.pause();
-                }
-            });
-            video.muted = false;
-            video.play().catch(() => {
-                video.muted = true;
-                return video.play();
-            });
-        } else {
-            video.pause();
+        pauseFeedVideos();
+        viewerVideo.src = sourceVideo.currentSrc || sourceVideo.src;
+        if (!dialog.open) {
+            dialog.showModal();
         }
+        playWithSound(viewerVideo);
+    }
+
+    function playInPost(video) {
+        pauseFeedVideos(video);
+        video.controls = true;
+        video.closest(".community-photo").classList.add("is-playing");
+        playWithSound(video);
+        video.focus();
+    }
+
+    function startVideo(frame) {
+        const video = frame.querySelector("video");
+        if (!video || video.controls) {
+            return;
+        }
+        if (phoneLayout.matches) {
+            openViewer(video);
+        } else {
+            playInPost(video);
+        }
+    }
+
+    function fetchFeed() {
+        return api.list({
+            rank: rank,
+            lat: viewer.lat,
+            lng: viewer.lng,
+            zip: viewer.zip,
+        });
     }
 
     async function loadFeed() {
@@ -332,20 +502,14 @@
         }
         setStatus("Loading posts…", false);
         try {
-            const data = await api.list({
-                rank: rank,
-                lat: viewer.lat,
-                lng: viewer.lng,
-                zip: viewer.zip,
-            });
+            const data = await fetchFeed();
             posts = Array.isArray(data.posts) ? data.posts : [];
             setStatus("", false);
             renderPosts();
-            if (data.locationNeeded && rank === "near" && posts.length) {
-                setStatus(`Showing recent posts. Add a ZIP on Farm, or allow location, to limit the feed to ${api.NEAR_MILES} miles.`, false);
-            }
+            setPlaceHint(Boolean(data.locationNeeded) && rank === "near");
         } catch (err) {
             posts = [];
+            setPlaceHint(false);
             renderEmpty(
                 "No community posts yet",
                 "Be the first to share a bed, flock, or harvest. Sign in, then use Share your post."
@@ -357,6 +521,19 @@
                 setStatus("", false);
             }
         }
+    }
+
+    async function refreshComments(postId) {
+        const data = await fetchFeed();
+        const post = (Array.isArray(data.posts) ? data.posts : []).find((row) => row.id === postId);
+        const card = el("communityGrid").querySelector(`[data-post-id="${postId}"]`);
+        if (!post || !card) {
+            await loadFeed();
+            return;
+        }
+        posts = posts.map((row) => (row.id === postId ? post : row));
+        card.querySelector(".community-comments").outerHTML = commentsBlock(post);
+        card.querySelector("[data-toggle-comments]").textContent = commentCountLabel(post);
     }
 
     function setRank(next) {
@@ -509,10 +686,12 @@
     async function onGridClick(event) {
         const videoFrame = event.target.closest(".community-photo--video");
         if (videoFrame) {
-            const play = videoFrame.querySelector("[data-play-video]");
-            if (play) {
-                toggleVideo(play);
-            }
+            startVideo(videoFrame);
+            return;
+        }
+        const captionToggle = event.target.closest("[data-caption-toggle]");
+        if (captionToggle) {
+            toggleCaption(captionToggle);
             return;
         }
         const likeBtn = event.target.closest("[data-like]");
@@ -529,8 +708,10 @@
                     post.liked = Boolean(data.liked);
                     post.likeCount = Number(data.likeCount) || 0;
                     post.likedBy = Array.isArray(data.likedBy) ? data.likedBy : post.likedBy;
+                    const card = likeBtn.closest(".community-card");
+                    likeBtn.closest(".community-like-wrap").outerHTML = likeControl(post, post.liked);
+                    card.querySelector("[data-like]").focus();
                 }
-                renderPosts();
             } catch (err) {
                 setStatus(err.message || "Could not like that post.", true);
             }
@@ -557,9 +738,13 @@
         }
         const toggle = event.target.closest("[data-toggle-comments]");
         if (toggle) {
-            const panel = document.querySelector(`[data-comments-for="${toggle.getAttribute("data-toggle-comments")}"]`);
-            if (panel) {
-                panel.hidden = !panel.hidden;
+            const card = toggle.closest(".community-card");
+            const form = card.querySelector(".community-comment-form");
+            const alwaysOpen = !card.classList.contains("is-comments-open") && getComputedStyle(form).display !== "none";
+            if (alwaysOpen) {
+                form.querySelector("input").focus();
+            } else {
+                card.classList.toggle("is-comments-open");
             }
             return;
         }
@@ -608,11 +793,12 @@
             return;
         }
         try {
-            await api.comment(form.getAttribute("data-comment-form"), body);
+            const postId = form.getAttribute("data-comment-form");
+            await api.comment(postId, body);
             if (input) {
                 input.value = "";
             }
-            await loadFeed();
+            await refreshComments(postId);
         } catch (err) {
             setStatus(err.message || "Could not add that comment.", true);
         }
@@ -659,10 +845,9 @@
         document.querySelectorAll("[data-community-rank]").forEach((button) => {
             button.addEventListener("click", () => setRank(button.getAttribute("data-community-rank")));
         });
-        const share = el("communityShare");
-        if (share) {
-            share.addEventListener("click", openComposer);
-        }
+        document.querySelectorAll("[data-community-share]").forEach((button) => {
+            button.addEventListener("click", openComposer);
+        });
         const composer = el("communityComposerForm");
         if (composer) {
             composer.addEventListener("submit", submitComposer);
@@ -691,6 +876,24 @@
         if (grid) {
             grid.addEventListener("click", onGridClick);
             grid.addEventListener("submit", onGridSubmit);
+        }
+        const viewer = el("communityViewer");
+        const viewerClose = el("communityViewerClose");
+        if (viewerClose) {
+            viewerClose.addEventListener("click", closeViewer);
+        }
+        if (viewer) {
+            viewer.addEventListener("click", (event) => {
+                if (event.target === viewer) {
+                    closeViewer();
+                }
+            });
+            viewer.addEventListener("close", () => {
+                const viewerVideo = el("communityViewerVideo");
+                if (viewerVideo) {
+                    viewerVideo.pause();
+                }
+            });
         }
         syncComposerType();
         loadViewerPlace().then(() => loadFeed());

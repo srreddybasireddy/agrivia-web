@@ -15,6 +15,7 @@
                 title: "Backyard hens",
                 status: "Active",
                 count: null,
+                imageUrl: "assets/images/farm-photo-poultry.jpg",
                 careSummary: {
                     hasAnchor: false,
                     anchorPromptKey: "Set age",
@@ -31,6 +32,7 @@
                 title: "Tomato bed",
                 status: "Growing",
                 count: 4,
+                imageUrl: "assets/images/farm-photo-tomato.jpg",
                 careSummary: {
                     hasAnchor: true,
                     anchorPromptKey: "plant_date",
@@ -50,6 +52,7 @@
                 title: "Lamb · Sheep",
                 status: "Healthy",
                 count: 6,
+                imageUrl: "assets/images/farm-photo-lamb.jpg",
                 livestockCard: {
                     label: "LIVESTOCK",
                     title: "Lamb · Sheep",
@@ -101,7 +104,7 @@
             ],
         },
         tasks: [
-            { id: "preview-task-water", reminderId: "preview-water", label: "Water · today 6 PM", dueAt: new Date().toISOString(), overdue: false },
+            { id: "preview-task-water", reminderId: "preview-water", assetId: tomatoId, assetName: "Tomato bed", label: "Water · today 6 PM", dueAt: new Date().toISOString(), overdue: false },
         ],
         notifications: [
             { id: "preview-note-1", title: "Tomato bed", body: "Water is due today.", dueAt: new Date().toISOString(), read: false, status: "unread" },

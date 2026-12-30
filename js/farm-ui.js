@@ -30,6 +30,7 @@
     let lastSnapshot = null;
     let lastAssets = [];
     let activeKindFilter = "";
+    let farmViewMode = "grid";
     let profileEditorOpen = false;
     let editingAssetKey = "";
     let focusCountOnEdit = false;
@@ -99,10 +100,8 @@
         const care = global.AgriviaFarmCare;
         const name = care && care.displayName ? care.displayName(rawName) : rawName;
         const place = (profile && profile.zipCode) || (profile && profile.address) || "";
-        if (name && place) {
-            return `${name} · ${place}`;
-        }
-        return name || place;
+        const acres = formatAcres(profile && profile.farmSizeAcres);
+        return [name, place, acres].filter(Boolean).join(" · ");
     }
 
     function visibleAssets(assets) {
@@ -256,18 +255,14 @@
             return;
         }
         banner.replaceChildren();
-        const acres = formatAcres(profile && profile.farmSizeAcres);
-        if (acres) {
-            const chip = document.createElement("span");
-            chip.className = "farm-stat-chip";
-            chip.textContent = acres;
-            banner.appendChild(chip);
-        }
         const filters = kindCounts(assets);
         if (activeKindFilter && !filters.some((item) => item.kind === activeKindFilter)) {
             activeKindFilter = "";
         }
-        filters.forEach((item) => {
+        const choices = filters.length > 1
+            ? [{ kind: "", label: "All", count: (assets || []).length }].concat(filters)
+            : filters;
+        choices.forEach((item) => {
             const chip = document.createElement("button");
             chip.type = "button";
             chip.className = "farm-kind-chip";
@@ -275,15 +270,11 @@
                 "aria-pressed",
                 item.kind === activeKindFilter || filters.length === 1 ? "true" : "false"
             );
-            const mark = document.createElement("span");
-            mark.className = "farm-kind-chip-mark";
-            mark.setAttribute("aria-hidden", "true");
             const name = document.createElement("span");
             name.textContent = item.label;
             const count = document.createElement("span");
             count.className = "farm-kind-chip-count";
             count.textContent = String(item.count);
-            chip.appendChild(mark);
             chip.appendChild(name);
             chip.appendChild(count);
             chip.addEventListener("click", () => {
@@ -791,12 +782,17 @@
         const actions = document.createElement("div");
         actions.className = "farm-asset-actions";
 
+        const care = global.AgriviaFarmCare;
+        const careUi = global.AgriviaFarmCareUi;
+        const shownName = care && care.displayName ? (care.displayName(asset.title) || asset.title) : asset.title;
+        if (asset.id && careUi && careUi.carePlanLink) {
+            actions.appendChild(careUi.carePlanLink(asset, shownName));
+        }
+
         const ask = document.createElement("button");
         ask.type = "button";
         ask.className = "farm-asset-ask";
-        ask.textContent = "Ask Advisor →";
-        const care = global.AgriviaFarmCare;
-        const shownName = care && care.displayName ? (care.displayName(asset.title) || asset.title) : asset.title;
+        ask.textContent = "Ask advisor";
         ask.setAttribute("aria-label", `Ask Advisor about ${shownName}`);
         ask.addEventListener("click", () => {
             openAdvisor({
@@ -824,15 +820,35 @@
         remove.addEventListener("click", (event) => {
             event.preventDefault();
             event.stopPropagation();
+            closeCardMenus();
             // Open after this click finishes. On desktop the same click
             // otherwise lands on the dialog backdrop and dismisses it at once.
             global.setTimeout(() => openDeleteDialog(asset), 0);
         });
 
+        const menu = document.createElement("details");
+        menu.className = "farm-card-menu";
+        const more = document.createElement("summary");
+        more.textContent = "⋯";
+        more.setAttribute("aria-label", `More for ${shownName}`);
+        const list = document.createElement("div");
+        list.className = "farm-card-menu-list";
+        list.appendChild(edit);
+        list.appendChild(remove);
+        menu.appendChild(more);
+        menu.appendChild(list);
+
         actions.appendChild(ask);
-        actions.appendChild(edit);
-        actions.appendChild(remove);
+        actions.appendChild(menu);
         copy.appendChild(actions);
+    }
+
+    function closeCardMenus(except) {
+        document.querySelectorAll(".farm-card-menu[open]").forEach((menu) => {
+            if (menu !== except) {
+                menu.open = false;
+            }
+        });
     }
 
     function cardFacts(asset) {
@@ -861,12 +877,17 @@
         assets.forEach((asset) => {
             const careApi = global.AgriviaFarmCare;
             const livestockCard = asset.livestockCard || asset.livestock_card;
-            const imageUrl = careApi && careApi.illustrationFor ? careApi.illustrationFor(asset) : asset.imageUrl;
+            const imageUrl = careApi && careApi.photoFor
+                ? careApi.photoFor(asset)
+                : (careApi && careApi.illustrationFor ? careApi.illustrationFor(asset) : asset.imageUrl);
             const shownName = livestockCard && livestockCard.title
                 ? livestockCard.title
                 : (careApi && careApi.displayName ? (careApi.displayName(asset.title) || asset.title) : asset.title);
             const card = document.createElement("article");
-            card.className = imageUrl ? "farm-asset-card has-image" : "farm-asset-card";
+            card.className = "farm-asset-card has-image";
+            if (farmViewMode === "list") {
+                card.classList.add("is-list");
+            }
             if (asset.id) {
                 card.dataset.assetId = asset.id;
             }
@@ -874,12 +895,11 @@
             const copy = document.createElement("div");
             copy.className = "farm-asset-copy";
 
-            const head = document.createElement("div");
-            head.className = "farm-asset-head";
-            const kind = document.createElement("span");
-            kind.className = "farm-asset-kind";
-            kind.textContent = livestockCard && livestockCard.label ? livestockCard.label : kindLabel(asset.kind);
-            head.appendChild(kind);
+            const titleRow = document.createElement("div");
+            titleRow.className = "farm-asset-title-row";
+            const title = document.createElement("h3");
+            title.textContent = shownName;
+            titleRow.appendChild(title);
             if (asset.status) {
                 const pill = document.createElement("span");
                 pill.className = asset.status === "Planning" ? "farm-status-pill is-planning" : "farm-status-pill";
@@ -888,13 +908,14 @@
                 dot.setAttribute("aria-hidden", "true");
                 pill.appendChild(dot);
                 pill.appendChild(document.createTextNode(asset.status));
-                head.appendChild(pill);
+                titleRow.appendChild(pill);
             }
-            copy.appendChild(head);
+            copy.appendChild(titleRow);
 
-            const title = document.createElement("h3");
-            title.textContent = shownName;
-            copy.appendChild(title);
+            const kind = document.createElement("span");
+            kind.className = "farm-asset-kind";
+            kind.textContent = livestockCard && livestockCard.label ? livestockCard.label : kindLabel(asset.kind);
+            copy.appendChild(kind);
 
             if (editingAssetKey === assetKey(asset)) {
                 card.classList.add("is-editing");
@@ -933,7 +954,7 @@
                 if (asset.id) {
                     card.classList.add("is-linked");
                     card.addEventListener("click", (event) => {
-                        if (event.target.closest("button, a, input, select, textarea, label")) {
+                        if (event.target.closest("button, a, input, select, textarea, label, details")) {
                             return;
                         }
                         const next = `farm/asset/${encodeURIComponent(asset.id)}`;
@@ -958,10 +979,134 @@
                     card.classList.remove("has-image");
                 });
                 deco.appendChild(art);
-                card.appendChild(deco);
+                card.prepend(deco);
             }
             grid.appendChild(card);
         });
+        grid.classList.toggle("is-list", farmViewMode === "list");
+    }
+
+    function renderPlaceCard(profile, assets) {
+        const card = el("farmPlaceCard");
+        if (!card) {
+            return;
+        }
+        card.replaceChildren();
+        const zip = profile && profile.zipCode ? String(profile.zipCode) : "";
+        const acres = formatAcres(profile && profile.farmSizeAcres);
+        const counts = kindCounts(assets);
+        if (!zip && !acres && !counts.length) {
+            setHidden(card, true);
+            return;
+        }
+        const heading = document.createElement("h2");
+        heading.textContent = "This farm";
+        card.appendChild(heading);
+        const facts = document.createElement("dl");
+        facts.className = "farm-place-facts";
+        if (zip) {
+            const row = document.createElement("div");
+            const term = document.createElement("dt");
+            term.textContent = "ZIP";
+            const value = document.createElement("dd");
+            value.textContent = zip;
+            row.appendChild(term);
+            row.appendChild(value);
+            facts.appendChild(row);
+        }
+        if (acres) {
+            const row = document.createElement("div");
+            const term = document.createElement("dt");
+            term.textContent = "Size";
+            const value = document.createElement("dd");
+            value.textContent = acres;
+            row.appendChild(term);
+            row.appendChild(value);
+            facts.appendChild(row);
+        }
+        counts.forEach((item) => {
+            const row = document.createElement("div");
+            const term = document.createElement("dt");
+            term.textContent = item.label;
+            const value = document.createElement("dd");
+            value.textContent = String(item.count);
+            row.appendChild(term);
+            row.appendChild(value);
+            facts.appendChild(row);
+        });
+        card.appendChild(facts);
+        setHidden(card, false);
+    }
+
+    function setupItems(assets, pending) {
+        const items = [];
+        (assets || []).forEach((asset) => {
+            const name = asset.title || "this item";
+            if (asset.kind === "Crops" && !(Number(asset.acres) > 0)) {
+                items.push({
+                    text: `${name} is missing acres`,
+                    action: "Update",
+                    run: () => {
+                        activeKindFilter = "";
+                        editingAssetKey = assetKey(asset);
+                        renderFilters(lastSnapshot && lastSnapshot.profile, lastAssets);
+                        renderAssets(visibleAssets(lastAssets));
+                    },
+                });
+            } else if (COUNTED_KINDS[asset.kind] && !(Number(asset.count) > 0)) {
+                items.push({
+                    text: `${name} is missing a head count`,
+                    action: "Update",
+                    run: () => {
+                        activeKindFilter = "";
+                        editingAssetKey = assetKey(asset);
+                        focusCountOnEdit = true;
+                        renderFilters(lastSnapshot && lastSnapshot.profile, lastAssets);
+                        renderAssets(visibleAssets(lastAssets));
+                    },
+                });
+            }
+        });
+        return items.slice(0, 3);
+    }
+
+    function renderSetupCard(assets, pending) {
+        const card = el("farmSetupCard");
+        if (!card) {
+            return;
+        }
+        card.replaceChildren();
+        const items = setupItems(assets, pending);
+        if (!items.length) {
+            setHidden(card, true);
+            return;
+        }
+        const heading = document.createElement("h2");
+        heading.textContent = "Quick setup";
+        card.appendChild(heading);
+        items.forEach((item) => {
+            const row = document.createElement("p");
+            row.className = "farm-setup-row";
+            const copy = document.createElement("span");
+            copy.textContent = item.text;
+            const action = document.createElement("button");
+            action.type = "button";
+            action.className = "farm-setup-action";
+            action.textContent = `${item.action} →`;
+            action.addEventListener("click", item.run);
+            row.appendChild(copy);
+            row.appendChild(action);
+            card.appendChild(row);
+        });
+        setHidden(card, false);
+    }
+
+    function setFarmView(mode) {
+        farmViewMode = mode === "list" ? "list" : "grid";
+        document.querySelectorAll("[data-farm-view]").forEach((button) => {
+            button.setAttribute("aria-pressed", button.dataset.farmView === farmViewMode ? "true" : "false");
+        });
+        renderAssets(visibleAssets(lastAssets));
     }
 
     function renderNextQuestion(pending) {
@@ -1031,11 +1176,15 @@
         const preview = Boolean(global.AgriviaFarmPreview && global.AgriviaFarmPreview.enabled());
         setHidden(guestPanel, signedIn || preview);
         setHidden(signedPanel, !(signedIn || preview));
+        setHidden(el("farmToolbar"), !(signedIn || preview));
+        setHidden(el("farmMastheadActions"), !(signedIn || preview));
         if ((!signedIn && !preview) || !global.AgriviaFarmApi) {
             lastSnapshot = null;
             lastAssets = [];
             renderIdentity(null, false);
             renderCareBanner([]);
+            renderPlaceCard(null, []);
+            renderSetupCard([], null);
             setHidden(loadStatus, true);
             global.dispatchEvent(new CustomEvent("agrivia-farm-changed", { detail: { snapshot: null } }));
             return null;
@@ -1059,6 +1208,8 @@
             renderHeaderPill(lastAssets, (portfolio.careItems || []).length);
             renderCareBanner([]);
             renderAssets(visibleAssets(lastAssets));
+            renderPlaceCard(portfolio.profile, lastAssets);
+            renderSetupCard(lastAssets, portfolio.pending);
             renderNextQuestion(portfolio.pending);
             global.dispatchEvent(new CustomEvent("agrivia-farm-changed", { detail: { snapshot: portfolio } }));
             if (preview && loadStatus) {
@@ -1172,6 +1323,31 @@
             });
         }
 
+        document.querySelectorAll("[data-farm-view]").forEach((button) => {
+            button.addEventListener("click", () => {
+                setFarmView(button.dataset.farmView);
+            });
+        });
+
+        const addJump = el("farmAddJump");
+        if (addJump) {
+            addJump.addEventListener("click", () => {
+                const target = el("farmAssetForm");
+                const kindField = el("farmAssetKind");
+                if (target) {
+                    target.scrollIntoView({ behavior: "smooth", block: "center" });
+                }
+                if (kindField) {
+                    kindField.focus({ preventScroll: true });
+                }
+            });
+        }
+
+        document.addEventListener("pointerdown", (event) => {
+            const target = event.target;
+            closeCardMenus(target instanceof Element ? target.closest(".farm-card-menu") : null);
+        });
+
         document.addEventListener("pointerdown", (event) => {
             if (!profileEditorOpen) {
                 return;
@@ -1189,6 +1365,9 @@
         });
 
         document.addEventListener("keydown", (event) => {
+            if (event.key === "Escape") {
+                closeCardMenus();
+            }
             if (event.key === "Escape" && profileEditorOpen) {
                 setProfileOpen(false);
                 const button = el("accountMenuButton");
