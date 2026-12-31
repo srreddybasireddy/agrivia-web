@@ -59,11 +59,24 @@
         unread = Math.max(0, Number(count) || 0);
         const dot = el("farmBellDot");
         const bell = el("farmBell");
+        const navBadge = el("navFarmBadge");
+        const navFarm = el("nav-farm");
         if (dot) {
             dot.hidden = unread < 1;
         }
         if (bell) {
             bell.setAttribute("aria-label", unread ? `Notifications, ${unread} unread` : "Notifications");
+        }
+        if (navBadge) {
+            navBadge.textContent = unread > 99 ? "99+" : (unread > 0 ? String(unread) : "");
+            navBadge.hidden = unread < 1;
+        }
+        if (navFarm) {
+            if (unread > 0) {
+                navFarm.setAttribute("aria-label", `Farm, ${unread} due`);
+            } else {
+                navFarm.removeAttribute("aria-label");
+            }
         }
     }
 
@@ -176,6 +189,7 @@
             bell.hidden = !signedIn();
         }
         if (!signedIn()) {
+            setUnread(0);
             closeNotify();
             paintHomeGuest();
             return;
