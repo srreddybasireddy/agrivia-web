@@ -31,7 +31,7 @@ const ILLUSTRATION_MAX = 30;
 const UNAVAILABLE = { error: "The advisor is unavailable right now. Try again shortly." };
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const RESERVED_GUIDE_PAGES = new Set(["index", "write", "article"]);
-const ASSET_VER = "20261222-colors";
+const ASSET_VER = "20261230-header";
 const GUIDE_CACHE_TTL = 60;
 const ADSENSE = "ca-pub-5524710580723425";
 
@@ -652,9 +652,10 @@ function guidePage(guide) {
             <button class="mobile-menu-toggle" aria-label="Open menu" aria-controls="mainNav" aria-expanded="false" onclick="toggleMobileMenu()"><span class="bar"></span><span class="bar"></span><span class="bar"></span></button>
             <a href="/" class="logo-link"><span class="logo-mark" aria-hidden="true"></span><span class="logo-text">Agrivia<span class="logo-badge">.ai</span></span></a>
             <nav class="main-nav" id="mainNav" aria-label="Primary">
-                <a href="/guides/" class="nav-item active">Guides</a>
-                <a href="/#ai-advisor" class="nav-item">Advisor</a>
-                <a href="/#farm" class="nav-item">Farm</a>
+                <a href="/guides/" class="nav-item active"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg><span>Guides</span></a>
+                <a href="/#ai-advisor" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="currentColor"><path d="M8.8 2.6l1.1 4.1 4.1 1.1-4.1 1.1-1.1 4.1-1.1-4.1-4.1-1.1 4.1-1.1 1.1-4.1zm8.4 7.8l.72 2.7 2.7.72-2.7.72-.72 2.7-.72-2.7-2.7-.72 2.7-.72.72-2.7z"></path></svg><span>Advisor</span></a>
+                <a href="/#farm" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"></path><path d="M5 9.5V20h14V9.5"></path><path d="M9.5 20v-6h5v6"></path></svg><span>Farm</span></a>
+                <a href="/worksheet.html" class="nav-item"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"></rect><path d="M9 8h6M9 12h6M9 16h4"></path></svg><span>Worksheet</span></a>
             </nav>
             <div class="header-actions">
                 <div class="auth-slot" id="authSlot">
